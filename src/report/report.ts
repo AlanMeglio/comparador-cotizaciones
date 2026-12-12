@@ -7,10 +7,18 @@ import type { PowerRequirement } from "../domain/rules/power.js";
 import type { Field, Power } from "../domain/types.js";
 import type { RunState } from "../graph/graph.js";
 import { decisionMeta, esc, ORIGIN_LABEL, page } from "./html.js";
+import type { Inquiry } from "./inquiry.js";
 
 const fieldText = <T>(f: Field<T>, show: (v: T) => string): string =>
   f.status === "found" ? show(f.value) : "No indicada";
 const powerText = (p: Power) => `${p.value.toLocaleString("es-VE")} ${p.unit} ${p.rating}`;
+
+/** One label per draft state, shared by the HTML and Markdown reports. Nothing is ever sent. */
+const INQUIRY_STAMP: Record<Inquiry["status"], string> = {
+  draft: "BORRADOR · NO ENVIADO",
+  approved_not_sent: "APROBADO · NO ENVIADO",
+  rejected: "RECHAZADO",
+};
 
 function resultText(i: QuoteAnalysis): { text: string; cls: string } {
   const lacksWarranty = i.quote.warrantyMonths.status !== "found";
@@ -99,13 +107,12 @@ export function renderReportHtml(s: RunState, { generatedAt, requirement, cost =
     )
     .join("");
 
-  const approved = s.approval?.status === "approved";
   const inquiries = s.inquiries
     .map(
       (q) => `<section style="margin-top:40px">
   <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:12px;margin-bottom:14px">
     <h2 style="margin:0">Borrador de consulta · ${esc(q.supplier)}</h2>
-    <span class="stamp">${approved ? "APROBADO · NO ENVIADO" : "BORRADOR · NO ENVIADO"}</span>
+    <span class="stamp">${INQUIRY_STAMP[q.status]}</span>
   </div>
   <div class="letter"><strong>Asunto:</strong> ${esc(q.subject)}
 
@@ -187,10 +194,10 @@ export function renderReportMarkdown(s: RunState, { generatedAt, requirement, co
         `- **${ORIGIN_LABEL[d.origin]}** · ${md(d.subject)} · ${md(d.decision)} ${md(d.reason)}${decisionMeta(d) ? ` _(${md(decisionMeta(d))})_` : ""}`,
     ),
     "",
-    "## Borradores de consulta (no enviados)",
+    "## Consultas a los proveedores (ninguna enviada)",
     "",
     ...s.inquiries.flatMap((q) => [
-      `### ${md(q.supplier)} · ${q.status}`,
+      `### ${md(q.supplier)} · ${INQUIRY_STAMP[q.status]}`,
       "",
       `Asunto: ${md(q.subject)}`,
       "",
