@@ -12,7 +12,10 @@ type MessagesResponse = {
 
 const TOOL = "record_extraction";
 
-/** Anthropic Messages API over plain HTTP. A forced tool call gives structured output. */
+/**
+ * Anthropic Messages API over plain HTTP. Structured output comes from a single tool the model is told to call.
+ * The tool is not forced: forcing a tool conflicts with the adaptive thinking current models use by default.
+ */
 export class AnthropicExtractor implements Extractor {
   readonly mode = "anthropic" as const;
   constructor(
@@ -30,7 +33,7 @@ export class AnthropicExtractor implements Extractor {
         max_tokens: MAX_OUTPUT_TOKENS,
         system: SYSTEM_PROMPT,
         tools: [{ name: TOOL, description: "Record the located fields.", input_schema: extractionJsonSchema() }],
-        tool_choice: { type: "tool", name: TOOL },
+        tool_choice: { type: "auto" },
         messages: [{ role: "user", content: documentMessage(doc) }],
       },
     );

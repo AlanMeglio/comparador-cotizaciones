@@ -1,27 +1,40 @@
 import { describe, expect, it } from "vitest";
-import { loadConfig, providerForKey } from "../src/infra/env.js";
+import { PROVIDERS, providerForKey } from "../src/extraction/providers/registry.js";
+import { loadConfig } from "../src/infra/env.js";
 
 describe("configuración del modelo", () => {
-  it("sin nada configurado corre en modo mock", () => {
+  it("sin nada configurado corre en modo de prueba", () => {
     expect(loadConfig({})).toEqual({ ok: true, value: { provider: "mock" } });
   });
 
-  it("con clave y sin modelo usa el modelo por defecto de cada proveedor", () => {
-    const openai = loadConfig({ LLM_PROVIDER: "openai", LLM_API_KEY: "sk-x" });
-    expect(openai).toMatchObject({ ok: true, value: { model: "gpt-5.4-mini", prices: { inputPerMTok: 0.75 } } });
-    const anthropic = loadConfig({ LLM_PROVIDER: "anthropic", LLM_API_KEY: "sk-ant-x" });
-    expect(anthropic).toMatchObject({ ok: true, value: { model: "claude-haiku-5-5", prices: null } });
-  });
-
-  it("el modelo indicado reemplaza al de por defecto", () => {
-    expect(loadConfig({ LLM_PROVIDER: "openai", LLM_API_KEY: "k", LLM_MODEL: "otro" })).toMatchObject({
+  it("con clave y sin modelo usa el modelo por defecto y la URL de cada proveedor", () => {
+    expect(loadConfig({ LLM_PROVIDER: "openai", LLM_API_KEY: "k" })).toMatchObject({
       ok: true,
-      value: { model: "otro", prices: null },
+      value: { model: "gpt-5.4-mini", baseUrl: "https://api.openai.com/v1", prices: { inputPerMTok: 0.75 } },
+    });
+    expect(loadConfig({ LLM_PROVIDER: "gemini", LLM_API_KEY: "k" })).toMatchObject({
+      ok: true,
+      value: { model: "gemini-3.5-flash-lite", prices: null },
     });
   });
 
-  it("el proveedor se deduce de la clave", () => {
-    expect(providerForKey("sk-ant-abc")).toBe("anthropic");
-    expect(providerForKey("sk-proj-abc")).toBe("openai");
+  it("un proveedor desconocido en .env es un error claro", () => {
+    expect(loadConfig({ LLM_PROVIDER: "otro", LLM_API_KEY: "k" })).toMatchObject({ ok: false });
+  });
+});
+
+describe("reconocer el proveedor por la clave", () => {
+  it("los prefijos inequívocos apuntan a un solo proveedor", () => {
+    expect(providerForKey("sk-ant-api03-x")).toBe(PROVIDERS.anthropic);
+    expect(providerForKey("sk-proj-x")).toBe(PROVIDERS.openai);
+    expect(providerForKey("AIzaSyx")).toBe(PROVIDERS.gemini);
+    expect(providerForKey("sk-or-v1-x")).toBe(PROVIDERS.openrouter);
+    expect(providerForKey("gsk_x")).toBe(PROVIDERS.groq);
+    expect(providerForKey("xai-x")).toBe(PROVIDERS.xai);
+  });
+
+  it("una clave sin prefijo propio no se adivina: se pregunta", () => {
+    expect(providerForKey("sk-0123456789abcdef0123456789abcdef")).toBeNull();
+    expect(providerForKey("abcDEF123")).toBeNull();
   });
 });

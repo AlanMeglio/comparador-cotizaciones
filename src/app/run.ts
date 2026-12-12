@@ -6,7 +6,7 @@ import { RATES, REQUIREMENT } from "../case.js";
 import { createExtractor } from "../extraction/factory.js";
 import { type ApprovalAnswer, buildGraph, type RunState } from "../graph/graph.js";
 import { openDb, saveRun } from "../infra/db.js";
-import type { Config } from "../infra/env.js";
+import { type Config, isLive } from "../infra/env.js";
 import { Trace } from "../infra/trace.js";
 import { renderReportHtml, renderReportMarkdown } from "../report/report.js";
 
@@ -20,6 +20,9 @@ export function defaultPaths(root: string): AppPaths {
   };
 }
 
+/** "mock" or the provider id, for the trace and the run record. */
+export const modeId = (c: Config): string => (isLive(c) ? c.provider.id : "mock");
+
 export type RunSession = {
   id: string;
   config: Config;
@@ -30,7 +33,7 @@ export type RunSession = {
 
 export async function startRun(config: Config, paths: AppPaths): Promise<RunSession> {
   const id = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const trace = new Trace(config.provider, config.provider === "mock" ? null : config.prices);
+  const trace = new Trace(modeId(config), isLive(config) ? config.prices : null);
   const graph = buildGraph({
     quotesDir: paths.quotesDir,
     extractor: createExtractor(config, paths.fixturesDir),
@@ -56,10 +59,11 @@ export async function startRun(config: Config, paths: AppPaths): Promise<RunSess
 
 /** Header line: which model ran and what it cost. Never includes the key. */
 export function modeLine(s: RunSession): string {
-  if (s.config.provider === "mock") return "Modo mock: sin llamadas a la API · costo USD 0";
+  if (!isLive(s.config)) return "Modo de prueba: sin llamadas a la API · costo USD 0";
   const cost = s.trace.totalCostUsd();
-  const costText = cost === null ? "costo desconocido (sin precios en .env)" : `costo USD ${cost.toFixed(4)}`;
-  return `${s.config.provider} · ${s.config.model} · ${costText}`;
+  const costText =
+    cost === null ? "costo: sin precio publicado cargado para este modelo" : `costo USD ${cost.toFixed(4)}`;
+  return `${s.config.provider.label} · ${s.config.model} · ${costText}`;
 }
 
 /** Writes the report, trace and SQLite record. The run screen is served or written by the caller. */
@@ -74,7 +78,7 @@ export async function saveOutputs(s: RunSession, outDir: string): Promise<void> 
     saveRun(db, {
       id: s.id,
       startedAt: s.id,
-      mode: s.config.provider,
+      mode: modeId(s.config),
       approval: s.state.approval?.status ?? "pending",
       decisions: s.state.decisions,
       inquiries: s.state.inquiries,

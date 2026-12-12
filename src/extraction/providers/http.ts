@@ -22,8 +22,9 @@ export async function postJson(
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       if (res.ok) return { ok: true, value: await res.json() };
-      // Trimmed: provider error bodies never include the key, but can be long.
-      last = { kind: "llm_http", status: res.status, message: (await res.text()).slice(0, 200) };
+      // The body is discarded on purpose: some providers echo part of the key in error messages.
+      await res.body?.cancel();
+      last = { kind: "llm_http", status: res.status };
       if (!RETRYABLE.has(res.status)) break;
     } catch {
       last = { kind: "llm_timeout" };
