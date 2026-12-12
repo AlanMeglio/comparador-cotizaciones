@@ -10,7 +10,7 @@ export function keyCheckNotice(e: KeyCheckError): Notice {
   switch (e.kind) {
     case "invalid_key":
       return {
-        title: `${e.provider.label} rechazó la API key`,
+        title: `${e.provider.label} rechazó la clave de API`,
         detail: `Revise que esté completa, sin espacios al principio ni al final, y que siga activa. ${RUN_WITHOUT_KEY}`,
       };
     case "provider_mismatch":
@@ -46,7 +46,7 @@ export function keyCheckNotice(e: KeyCheckError): Notice {
 export function extractionErrorText(e: ExtractionError): string {
   switch (e.kind) {
     case "llm_http":
-      if (e.status === 401 || e.status === 403) return "el proveedor rechazó la API key";
+      if (e.status === 401 || e.status === 403) return "el proveedor rechazó la clave de API";
       if (e.status === 402 || e.status === 429) return "la cuenta no tiene saldo o llegó a su límite de uso";
       if (e.status === 404) return "el modelo no está disponible para esta clave";
       return `el proveedor respondió con un error (HTTP ${e.status})`;

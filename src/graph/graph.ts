@@ -12,6 +12,8 @@ import { ingestQuotes } from "../infra/ingest.js";
 import type { Trace } from "../infra/trace.js";
 import { buildInquiries, type Inquiry } from "../report/inquiry.js";
 
+export type DocUsage = { docId: string; inputTokens: number; outputTokens: number };
+
 export type Review = { docId: string; errors: ExtractionError[] };
 
 export const ApprovalAnswer = z.object({
@@ -32,6 +34,8 @@ export const State = Annotation.Root({
   inquiries: Annotation<Inquiry[]>(),
   approval: Annotation<Approval>(),
   decisions: Annotation<Decision[]>(append<Decision>()),
+  /** Tokens per quote sent to the model (empty in mock mode). */
+  usage: Annotation<DocUsage[]>(),
 });
 export type RunState = typeof State.State;
 
@@ -72,13 +76,25 @@ export function buildGraph(deps: Deps) {
         const quotes: Quote[] = [];
         const needsReview: Review[] = [];
         const usage: Usage[] = [];
-        for (const doc of s.docs.filter((d) => !dupIds.has(d.id))) {
-          const res = await deps.extractor.extract(doc);
+        const docUsage: DocUsage[] = [];
+        const docs = s.docs.filter((d) => !dupIds.has(d.id));
+        // All quotes go to the model at once; results are then handled in document order, so the output is stable.
+        const results = await Promise.all(docs.map((doc) => deps.extractor.extract(doc)));
+        for (const [i, doc] of docs.entries()) {
+          const res = results[i];
+          if (!res) continue;
           if (!res.ok) {
             needsReview.push({ docId: doc.id, errors: [res.error] });
             continue;
           }
-          if (res.value.usage) usage.push(res.value.usage);
+          if (res.value.usage) {
+            usage.push(res.value.usage);
+            docUsage.push({
+              docId: doc.id,
+              inputTokens: res.value.usage.inputTokens,
+              outputTokens: res.value.usage.outputTokens,
+            });
+          }
           const verified = verifyAndParse(doc, res.value.raw);
           if (verified.ok) quotes.push(verified.value);
           else needsReview.push({ docId: doc.id, errors: verified.error });
@@ -92,7 +108,7 @@ export function buildGraph(deps: Deps) {
             stage: "Extracción",
             subject: q.docId,
             decision: `Ubicó ${found.map((x) => x.label.toLowerCase()).join(", ")}.`,
-            reason: `Modo ${deps.extractor.mode}. Cada cita se comprobó contra su línea y los valores los leyó el código, no la IA.`,
+            reason: `Cada cita se comprobó contra su línea y los valores los leyó el código, no la IA.`,
             origin: "ai",
             evidence: found.map((x) => x.source),
           };
@@ -106,7 +122,7 @@ export function buildGraph(deps: Deps) {
           ruleId: "R-VALID",
           evidence: [],
         }));
-        return { out: { quotes, needsReview, decisions: [...extracted, ...decisions] }, usage };
+        return { out: { quotes, needsReview, usage: docUsage, decisions: [...extracted, ...decisions] }, usage };
       }),
     )
     .addNode("compare", (s: RunState) =>

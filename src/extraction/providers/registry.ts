@@ -12,6 +12,8 @@ export type ProviderSpec = {
   baseUrl: string;
   /** Small, cheap current model: extraction only locates text. */
   defaultModel: string;
+  /** How the default model is called on screen. */
+  modelName: string;
   /** Structured output mode the endpoint supports. json_object puts the schema in the prompt. */
   structured: "json_schema" | "json_schema_strict" | "json_object";
   tokenParam: "max_completion_tokens" | "max_tokens";
@@ -22,6 +24,9 @@ export type ProviderSpec = {
   prices?: Prices;
 };
 
+/** Date the prices below were read on each provider's official pricing page. */
+export const PRICES_CHECKED_ON = "12/12/2026";
+
 export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
   openai: {
     id: "openai",
@@ -29,6 +34,7 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     api: "openai-compatible",
     baseUrl: "https://api.openai.com/v1",
     defaultModel: "gpt-5.4-mini",
+    modelName: "GPT-5.4 mini",
     structured: "json_schema",
     tokenParam: "max_completion_tokens",
     keyPrefixes: ["sk-proj-", "sk-svcacct-", "sk-admin-"],
@@ -40,6 +46,8 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     api: "anthropic",
     baseUrl: "https://api.anthropic.com/v1",
     defaultModel: "claude-haiku-5-5",
+    prices: { inputPerMTok: 0.1, outputPerMTok: 0.5 },
+    modelName: "Claude Haiku 5.5",
     structured: "json_schema",
     tokenParam: "max_tokens",
     keyPrefixes: ["sk-ant-"],
@@ -50,6 +58,8 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     api: "openai-compatible",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     defaultModel: "gemini-3.5-flash-lite",
+    prices: { inputPerMTok: 0.3, outputPerMTok: 2.5 },
+    modelName: "Gemini 3.5 Flash-Lite",
     structured: "json_schema",
     tokenParam: "max_tokens",
     keyPrefixes: ["AIza"],
@@ -60,6 +70,7 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     api: "openai-compatible",
     baseUrl: "https://openrouter.ai/api/v1",
     defaultModel: "google/gemini-3.5-flash-lite",
+    modelName: "Gemini 3.5 Flash-Lite",
     structured: "json_schema",
     tokenParam: "max_tokens",
     // Its model list is public, so a bad key is only detected on the key endpoint.
@@ -72,6 +83,8 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     api: "openai-compatible",
     baseUrl: "https://api.groq.com/openai/v1",
     defaultModel: "openai/gpt-oss-20b",
+    prices: { inputPerMTok: 0.17, outputPerMTok: 0.36 },
+    modelName: "GPT-OSS 20B",
     structured: "json_schema_strict",
     tokenParam: "max_completion_tokens",
     keyPrefixes: ["gsk_"],
@@ -82,6 +95,7 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     api: "openai-compatible",
     baseUrl: "https://api.x.ai/v1",
     defaultModel: "grok-4.20-0309-non-reasoning",
+    modelName: "Grok 4.20",
     structured: "json_schema",
     tokenParam: "max_completion_tokens",
     keyPrefixes: ["xai-"],
@@ -93,6 +107,8 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     api: "openai-compatible",
     baseUrl: "https://api.deepseek.com",
     defaultModel: "deepseek-flash",
+    prices: { inputPerMTok: 0.3, outputPerMTok: 1.2 } /* peak hours: the worst case */,
+    modelName: "DeepSeek Flash",
     structured: "json_object",
     tokenParam: "max_tokens",
   },
@@ -102,6 +118,7 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     api: "openai-compatible",
     baseUrl: "https://api.mistral.ai/v1",
     defaultModel: "mistral-small-latest",
+    modelName: "Mistral Small",
     structured: "json_schema",
     tokenParam: "max_tokens",
     prices: { inputPerMTok: 0.15, outputPerMTok: 0.6 },

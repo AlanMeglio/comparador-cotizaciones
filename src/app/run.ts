@@ -10,6 +10,7 @@ import { openDb, saveRun } from "../infra/db.js";
 import { type Config, isLive } from "../infra/env.js";
 import { Trace } from "../infra/trace.js";
 import { renderReportHtml, renderReportMarkdown } from "../report/report.js";
+import { type CostSummary, costSummary } from "./cost.js";
 
 export type AppPaths = { quotesDir: string; fixturesDir: string; outDir: string };
 
@@ -59,19 +60,13 @@ export async function startRun(config: Config, paths: AppPaths): Promise<RunSess
   return session;
 }
 
-/** Header line: which model ran and what it cost. Never includes the key. */
-export function modeLine(s: RunSession): string {
-  if (!isLive(s.config)) return "Modo de prueba: sin llamadas a la API · costo USD 0";
-  const cost = s.trace.totalCostUsd();
-  const costText =
-    cost === null ? "costo: sin precio publicado cargado para este modelo" : `costo USD ${cost.toFixed(4)}`;
-  return `${s.config.provider.label} · ${s.config.model} · ${costText}`;
-}
+/** Model, tokens and cost of a run. Never includes the key. */
+export const sessionCost = (s: RunSession): CostSummary => costSummary(s.config, s.state.usage ?? []);
 
 /** Writes the report, trace and SQLite record. The run screen is served or written by the caller. */
 export async function saveOutputs(s: RunSession, outDir: string): Promise<void> {
   await mkdir(outDir, { recursive: true });
-  const meta = { generatedAt: new Date().toLocaleString("es-VE"), requirement: REQUIREMENT };
+  const meta = { generatedAt: new Date().toLocaleString("es-VE"), requirement: REQUIREMENT, cost: sessionCost(s) };
   await writeFile(join(outDir, "informe.html"), renderReportHtml(s.state, meta));
   await writeFile(join(outDir, "informe.md"), renderReportMarkdown(s.state, meta));
   await s.trace.save(join(outDir, "trace.json"));

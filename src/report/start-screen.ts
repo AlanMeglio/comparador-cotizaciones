@@ -1,13 +1,12 @@
-// Start screen of the local server. Running needs nothing; an API key is an optional extra.
-
+// Start screen of the local server: two equal choices, run without a key or with your own API key.
 import { PROVIDER_LIST } from "../extraction/providers/registry.js";
 import { esc, page } from "./html.js";
 import type { Notice } from "./messages.js";
 
 export type StartDefaults = {
-  /** A real model configured in .env ("OpenAI · model"), used when no key is typed. Never the key. */
+  /** A real model configured in .env ("OpenAI · model"), used by the no-key card. Never the key. */
   envModel: string | null;
-  /** About the API key: shown next to the key field. */
+  /** About the API key: shown inside the key card. */
   keyNotice?: Notice;
   /** About the setup (.env): shown at the top. */
   pageNotice?: Notice;
@@ -17,46 +16,65 @@ export type StartDefaults = {
 
 const PROVIDER_NAMES = PROVIDER_LIST.map((p) => p.label).join(", ");
 
-export function renderStartScreen(d: StartDefaults): string {
-  const mode = d.envModel
-    ? `Sin una clave nueva se usa el modelo configurado en .env: ${esc(d.envModel)}.`
-    : "Sin API key corre en modo de prueba: respuestas grabadas, sin llamadas a la API y sin costo.";
+const card =
+  "flex:1 1 340px;min-width:0;border:1px solid #c9ceca;border-radius:6px;padding:28px;display:flex;flex-direction:column";
+const field =
+  "font:15px Montserrat,Arial,sans-serif;padding:11px 12px;border:1px solid #4c5252;border-radius:3px;background:#fff;width:100%";
+const label = "display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600";
+const button = "border:0;cursor:pointer;font-family:inherit;align-self:flex-start";
 
-  const box = (n: Notice | undefined, margin: string) =>
-    n
-      ? `<div role="alert" style="border-left:3px solid #9a4300;padding:4px 0 4px 16px;margin:${margin}">
-  <p class="warn" style="margin:0 0 6px;font-size:15px">${esc(n.title)}</p>
-  <p style="margin:0;font-size:14px;line-height:1.6;color:#2e3736">${esc(n.detail)}</p>
+/** Same two facts on both cards, so the choice can be compared at a glance. */
+function facts(time: string, cost: string): string {
+  const row = (k: string, v: string) =>
+    `<div style="display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid #d5d8d5"><dt class="muted" style="font-size:13px">${k}</dt><dd style="margin:0;font-size:13px;font-weight:600;text-align:right">${v}</dd></div>`;
+  return `<dl style="margin:0 0 24px;border-bottom:1px solid #d5d8d5">${row("Tiempo", time)}${row("Costo", cost)}</dl>`;
+}
+
+function notice(n: Notice | undefined, margin: string): string {
+  return n
+    ? `<div role="alert" style="border-left:3px solid #9a4300;padding:4px 0 4px 14px;margin:${margin}">
+  <p class="warn" style="margin:0 0 6px;font-size:14px">${esc(n.title)}</p>
+  <p style="margin:0;font-size:13px;line-height:1.6;color:#2e3736">${esc(n.detail)}</p>
 </div>`
-      : "";
+    : "";
+}
+
+export function renderStartScreen(d: StartDefaults): string {
+  const noKeyText = d.envModel
+    ? `Usa el modelo configurado en .env: ${esc(d.envModel)}.`
+    : "Corre con respuestas grabadas del modelo. No llama a ninguna API: sirve para ver el flujo completo y las reglas.";
 
   const body = `<header style="padding:16px 40px;border-bottom:1px solid #d5d8d5;font-size:13px;display:flex;justify-content:space-between;gap:12px"><strong>Procura · Comparador de cotizaciones</strong>${d.hasRun ? `<a href="/corrida">Ver la corrida actual</a>` : ""}</header>
-<main style="max-width:720px;margin:0 auto;padding:56px 24px 72px">
+<main style="max-width:960px;margin:0 auto;padding:56px 24px 72px">
   <p class="muted" style="margin:0 0 8px;font-size:13px">Caso ficticio: generador de al menos 1.200 kW COP · 4 cotizaciones</p>
   <h1>Compare las cotizaciones y revise las consultas</h1>
-  <p style="margin:0 0 32px;font-size:15px;line-height:1.7;color:#2e3736">El flujo extrae los datos con su fuente, aplica las reglas y se detiene para que usted apruebe las consultas a los proveedores. Nada se envía.</p>
-  ${box(d.pageNotice, "0 0 32px")}
-  <form method="post" action="/corrida">
-    <button class="btn" style="border:0;cursor:pointer;font-family:inherit">Correr el flujo</button>
-    <p class="small muted" style="margin:12px 0 40px">${mode}</p>
-  </form>
-  <details${d.keyNotice ? " open" : ""} style="border-top:1px solid #d5d8d5;padding-top:18px">
-    <summary style="cursor:pointer;font-size:14px;font-weight:600">Probar con un modelo real <span class="muted" style="font-weight:400">(opcional)</span></summary>
-    <form method="post" action="/corrida" style="margin:20px 0 0">
-      ${box(d.keyNotice, "0 0 20px")}
-      <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">API key
-        <input type="password" name="apiKey" required autocomplete="off" spellcheck="false" style="font:15px Montserrat,Arial,sans-serif;padding:11px 12px;border:1px solid #4c5252;border-radius:3px;background:#fff;width:100%">
+  <p style="margin:0 0 36px;font-size:15px;line-height:1.7;color:#2e3736;max-width:680px">El flujo extrae los datos con su fuente, aplica las reglas y se detiene para que usted apruebe las consultas a los proveedores. Nada se envía.</p>
+  ${notice(d.pageNotice, "0 0 32px")}
+  <div style="display:flex;flex-wrap:wrap;gap:24px;align-items:stretch">
+    <form method="post" action="/corrida" style="${card}">
+      <h2 style="margin:0 0 10px;font-size:20px">Sin clave de API</h2>
+      <p style="margin:0 0 20px;font-size:14px;line-height:1.7;color:#2e3736">${noKeyText}</p>
+      <div style="flex:1">${facts("Menos de un segundo", d.envModel ? "Según el modelo" : "USD 0")}</div>
+      <button class="btn" style="${button}">Correr sin clave</button>
+    </form>
+    <form method="post" action="/corrida" style="${card}">
+      <h2 style="margin:0 0 10px;font-size:20px">Con su clave de API</h2>
+      <p style="margin:0 0 20px;font-size:14px;line-height:1.7;color:#2e3736">Prueba la extracción con un modelo real. Sirve una clave de ${esc(PROVIDER_NAMES)}.</p>
+      ${facts("Unos segundos", "Centavos de dólar")}
+      ${notice(d.keyNotice, "0 0 20px")}
+      <label style="${label}">Clave de API
+        <input type="password" name="apiKey" required autocomplete="off" spellcheck="false" style="${field}">
       </label>
-      <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;margin-top:16px">Proveedor
-        <select name="provider" style="font:15px Montserrat,Arial,sans-serif;padding:10px 12px;border:1px solid #4c5252;border-radius:3px;background:#fff;width:100%">
+      <label style="${label};margin-top:14px">Proveedor
+        <select name="provider" style="${field};padding:10px 12px">
           <option value="">Reconocerlo por la clave</option>
           ${PROVIDER_LIST.map((p) => `<option value="${p.id}">${esc(p.label)}</option>`).join("")}
         </select>
       </label>
-      <p class="small muted" style="margin:10px 0 20px;line-height:1.6">Sirve una clave de ${esc(PROVIDER_NAMES)}. El sistema reconoce el proveedor por la clave (para DeepSeek y Mistral, elíjalo en la lista), la comprueba sin gastar tokens y usa un modelo chico y barato. La clave solo se envía a ese proveedor y queda en este proceso local: no se guarda en disco ni se registra.</p>
-      <button style="background:transparent;border:1px solid #111315;border-radius:3px;padding:12px 22px;font:600 14px Montserrat,Arial,sans-serif;cursor:pointer">Correr con mi clave</button>
+      <p class="small muted" style="margin:12px 0 22px;line-height:1.6">Para DeepSeek y Mistral, elíjalo en la lista. La clave se comprueba sin gastar tokens, solo se envía a ese proveedor y no se guarda.</p>
+      <button class="btn" style="${button}">Correr con mi clave</button>
     </form>
-  </details>
+  </div>
 </main>`;
   return page("Procura · comparador de cotizaciones", body);
 }

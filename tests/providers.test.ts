@@ -63,8 +63,10 @@ describe("proveedores reales contra una API falsa local", () => {
   it("si un proveedor rechaza json_schema (400), reintenta una vez en modo JSON", async () => {
     fake.failWith = [400];
     const { state } = await run(compatible("xai"));
-    expect(fake.calls[0]?.body).toMatchObject({ response_format: { type: "json_schema" } });
-    expect(fake.calls[1]?.body).toMatchObject({ response_format: { type: "json_object" } });
+    const modes = fake.calls.map((c) => (c.body.response_format as { type: string }).type);
+    // Three documents in parallel: one is rejected and retried once in JSON mode.
+    expect(modes.filter((m) => m === "json_schema")).toHaveLength(3);
+    expect(modes.filter((m) => m === "json_object")).toHaveLength(1);
     expect(state.needsReview).toEqual([]);
   });
 
@@ -91,5 +93,15 @@ describe("proveedores reales contra una API falsa local", () => {
     expect(fake.calls).toHaveLength(3);
     expect(state.needsReview).toEqual([{ docId: "A", errors: [{ kind: "llm_http", status: 401 }] }]);
     expect(state.analysis.items.map((i) => i.quote.docId)).toEqual(["B", "C"]);
+  });
+
+  it("una respuesta con JSON inválido manda solo esa cotización a revisión, sin cortar el resto", async () => {
+    fake.brokenJsonFor = ["C"];
+    const { state } = await run(compatible("openai"));
+    expect(state.needsReview).toEqual([
+      { docId: "C", errors: [{ kind: "schema_invalid", issues: ["response is not JSON"] }] },
+    ]);
+    expect(state.quotes.map((q) => q.docId)).toEqual(["A", "B"]);
+    expect(state.analysis.recommendation).toBe("A");
   });
 });

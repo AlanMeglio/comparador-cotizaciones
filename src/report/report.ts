@@ -1,4 +1,6 @@
 // The comparison report: informe.html for people, informe.md for the repo or an email.
+
+import { type CostSummary, costSummary, tokensText, usdText } from "../app/cost.js";
 import { money, type QuoteAnalysis, usd } from "../domain/analyze.js";
 import { FIELD_LABELS } from "../domain/rules/missing.js";
 import type { PowerRequirement } from "../domain/rules/power.js";
@@ -40,12 +42,27 @@ function missingInAll(s: RunState): string[] {
     .map((f) => FIELD_LABELS[f].toLowerCase());
 }
 
-export type ReportMeta = { generatedAt: string; requirement: PowerRequirement };
+export type ReportMeta = { generatedAt: string; requirement: PowerRequirement; cost?: CostSummary };
+
+const MOCK_COST = costSummary({ provider: "mock" }, []);
+
+function costHtml(c: CostSummary): string {
+  const rows = [...c.lines, c.total]
+    .map(
+      (l) =>
+        `<tr${l.docId === "Total" ? ' style="font-weight:700"' : ""}><td>${esc(l.docId)}</td><td>${esc(tokensText(l.inputTokens))}</td><td>${esc(tokensText(l.outputTokens))}</td><td>${esc(usdText(l.usd))}</td></tr>`,
+    )
+    .join("");
+  const table = c.lines.length
+    ? `<div style="overflow-x:auto;margin-bottom:10px"><table style="min-width:420px"><thead><tr><th>Cotización</th><th>Tokens de entrada</th><th>Tokens de salida</th><th>Costo</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : "";
+  return `<h2>Costo</h2>${table}<p class="small muted" style="margin:0 0 48px;line-height:1.6">${esc(c.priceNote)} A2 no se envió al modelo por ser un duplicado.</p>`;
+}
 
 export const requirementText = (r: PowerRequirement): string =>
   `al menos ${r.minValue.toLocaleString("es-VE")} ${r.unit} en régimen continuo (${r.rating})`;
 
-export function renderReportHtml(s: RunState, { generatedAt, requirement }: ReportMeta): string {
+export function renderReportHtml(s: RunState, { generatedAt, requirement, cost = MOCK_COST }: ReportMeta): string {
   const rows = s.analysis.items
     .map((i) => {
       const r = resultText(i);
@@ -100,7 +117,7 @@ ${esc(q.body)}</div>
   const body = `<article style="max-width:880px;margin:0 auto;padding:56px 24px 72px">
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-bottom:14px;border-bottom:2px solid #111315;font-size:13px" class="muted">
     <strong style="color:#111315">Informe de comparación de cotizaciones</strong>
-    <span>${esc(generatedAt)} · datos ficticios</span>
+    <span>${esc(generatedAt)} · Modelo: ${esc(cost.modelLabel)} · datos ficticios</span>
   </div>
   <h1 style="margin-top:40px">${esc(headline(s))}</h1>
   <p style="margin:0 0 48px;font-size:16px;line-height:1.7;max-width:700px;color:#2e3736">Pedido: generador de ${esc(requirementText(requirement))}. La recomendación es preliminar y depende de los datos que faltan. La decisión final la toma una persona.</p>
@@ -110,6 +127,7 @@ ${esc(q.body)}</div>
     <tbody>${rows}${dupRows}${reviewRows}</tbody>
   </table></div>
   <p class="small muted" style="margin:0 0 48px;line-height:1.6">Faltan en todas las ofertas: ${esc(missingInAll(s).join(", ") || "nada")}.${fx ? ` Cambio usado: 1 ${esc(fx.from)} = ${esc((fx.basisPoints / 10_000).toFixed(2).replace(".", ","))} ${esc(fx.to)}, ${esc(fx.note)}.` : ""}</p>
+  ${costHtml(cost)}
   <h2 style="margin-bottom:6px">Registro de decisiones</h2>
   <p class="small muted" style="margin:0 0 18px">Cada decisión dice quién la tomó (una regla del código, la IA o una persona) y de qué línea del documento sale.</p>
   <ol style="list-style:none;margin:0;padding:0">${log}</ol>
@@ -125,11 +143,13 @@ const md = (s: string | number): string =>
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 
-export function renderReportMarkdown(s: RunState, { generatedAt, requirement }: ReportMeta): string {
+export function renderReportMarkdown(s: RunState, { generatedAt, requirement, cost = MOCK_COST }: ReportMeta): string {
   const lines = [
     "# Informe de comparación de cotizaciones",
     "",
     `${generatedAt} · datos ficticios · pedido: generador de ${requirementText(requirement)}`,
+    "",
+    `Modelo: ${md(cost.modelLabel)}`,
     "",
     `**${headline(s)}**`,
     "",
@@ -144,6 +164,21 @@ export function renderReportMarkdown(s: RunState, { generatedAt, requirement }: 
     ...s.duplicates.map((d) => `| ${md(d.duplicate)} | Copia exacta de ${md(d.of)} | | | | No se cuenta |`),
     "",
     `Faltan en todas las ofertas: ${missingInAll(s).join(", ")}.`,
+    "",
+    "## Costo",
+    "",
+    ...(cost.lines.length
+      ? [
+          "| Cotización | Tokens de entrada | Tokens de salida | Costo |",
+          "|---|---|---|---|",
+          ...[...cost.lines, cost.total].map(
+            (l) =>
+              `| ${md(l.docId)} | ${tokensText(l.inputTokens)} | ${tokensText(l.outputTokens)} | ${usdText(l.usd)} |`,
+          ),
+          "",
+        ]
+      : []),
+    `${md(cost.priceNote)} A2 no se envió al modelo por ser un duplicado.`,
     "",
     "## Registro de decisiones",
     "",

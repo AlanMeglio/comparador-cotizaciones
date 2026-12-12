@@ -1,5 +1,6 @@
 // Main screen (index.html): the workflow stages and where it is stopped.
 
+import { type CostSummary, tokensText, usdText } from "../app/cost.js";
 import type { RunState } from "../graph/graph.js";
 import type { TraceStep } from "../infra/trace.js";
 import { esc, page } from "./html.js";
@@ -7,13 +8,21 @@ import { extractionErrorText } from "./messages.js";
 
 export type ScreenMeta = {
   runId: string;
-  modeLine: string;
+  cost: CostSummary;
   trace: TraceStep[];
   /** Served by the local server: approval happens on this screen instead of the terminal. */
   interactive?: boolean;
   /** Secret the server expects back with the approval. */
   approvalToken?: string;
 };
+
+/** "2026-12-12T22-52-39-474-04f2" (UTC) → local date and time, for people. */
+function runDate(runId: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/.exec(runId);
+  if (!m) return runId;
+  const date = new Date(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`);
+  return date.toLocaleString("es-VE", { dateStyle: "short", timeStyle: "short" });
+}
 
 type Stage = { name: string; detail: string; waiting?: boolean };
 
@@ -38,7 +47,7 @@ function stages(s: RunState, trace: TraceStep[]): Stage[] {
     { name: "Extracción", detail: `${s.quotes.length} de ${extracted}, cada dato con su línea${ms("extract")}` },
     {
       name: "Validación",
-      detail: s.needsReview.length ? `${s.needsReview.length} a revisión humana` : "Citas y schema sin errores",
+      detail: s.needsReview.length ? `${s.needsReview.length} a revisión humana` : "Citas y formato sin errores",
     },
     { name: "Normalización", detail: fx.length ? `${fx.join(", ")} con el cambio del caso` : "Todo en USD" },
     {
@@ -129,7 +138,8 @@ export function renderRunScreen(s: RunState, meta: ScreenMeta): string {
   const approvalForm =
     meta.interactive && pending && !failed
       ? `<form method="post" action="/aprobacion" style="margin:0 0 32px;padding-bottom:28px;border-bottom:1px solid #d5d8d5;display:flex;flex-wrap:wrap;gap:12px;align-items:end">
-  <input type="hidden" name="token" value="${esc(meta.approvalToken ?? "")}">
+  <!-- approval_token: random value created for this run so only this screen can approve. It is not the API key, which never reaches the browser. -->
+  <input type="hidden" name="approval_token" value="${esc(meta.approvalToken ?? "")}">
   <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">Su nombre
     <input name="actor" required maxlength="60" autocomplete="name" style="font:15px Montserrat,Arial,sans-serif;padding:11px 12px;border:1px solid #4c5252;border-radius:3px;min-width:220px;background:#fff">
   </label>
@@ -139,13 +149,18 @@ export function renderRunScreen(s: RunState, meta: ScreenMeta): string {
       : "";
 
   const body = `<header style="padding:16px 40px;border-bottom:1px solid #d5d8d5;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;font-size:13px">
-  <strong>Procura · Corrida ${esc(meta.runId)}</strong>
-  <span class="muted">${esc(meta.modeLine)}${meta.interactive ? ` · <a href="/">Nueva corrida</a>` : ""}</span>
+  <strong>Procura · Corrida del ${esc(runDate(meta.runId))}</strong>
+  <span class="muted">Modelo: ${esc(meta.cost.modelLabel)}${meta.interactive ? ` · <a href="/">Nueva corrida</a>` : ""}</span>
 </header>
 <div style="max-width:1280px;margin:0 auto;padding:40px;display:flex;flex-wrap:wrap;gap:48px">
   <nav aria-label="Etapas del flujo" style="flex:1 1 260px;min-width:0">
     <p class="muted" style="margin:0 0 18px;font-size:12px;font-weight:600">Etapas</p>
     <ol style="list-style:none;margin:0;padding:0">${steps}</ol>
+    <div style="margin-top:12px;padding-top:20px;border-top:1px solid #d5d8d5">
+      <p class="muted" style="margin:0 0 8px;font-size:12px;font-weight:600">Costo de esta corrida</p>
+      <p style="margin:0 0 4px;font-size:20px;font-weight:700">${esc(usdText(meta.cost.total.usd))}</p>
+      <p class="muted" style="margin:0;font-size:12px;line-height:1.6">${meta.cost.lines.length ? `${esc(tokensText(meta.cost.total.inputTokens))} tokens de entrada · ${esc(tokensText(meta.cost.total.outputTokens))} de salida` : esc(meta.cost.priceNote)}</p>
+    </div>
   </nav>
   <main style="flex:999 1 600px;min-width:0">
     ${lead}

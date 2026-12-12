@@ -14,7 +14,7 @@ describe("configuración del modelo", () => {
     });
     expect(loadConfig({ LLM_PROVIDER: "gemini", LLM_API_KEY: "k" })).toMatchObject({
       ok: true,
-      value: { model: "gemini-3.5-flash-lite", prices: null },
+      value: { model: "gemini-3.5-flash-lite", prices: { inputPerMTok: 0.3, outputPerMTok: 2.5 } },
     });
   });
 

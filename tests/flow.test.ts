@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { Command } from "@langchain/langgraph";
 import { describe, expect, it } from "vitest";
+import { costSummary } from "../src/app/cost.js";
 import { RATES, REQUIREMENT } from "../src/case.js";
 import { MockExtractor } from "../src/extraction/mock.js";
 import { buildGraph, type RunState } from "../src/graph/graph.js";
@@ -62,7 +63,7 @@ describe("flujo completo con las 4 cotizaciones del caso", () => {
     const s = await state();
     expect(s.inquiries.map((q) => q.docId)).toEqual(["B", "A", "C"]);
     const order = (html: string) => [...html.matchAll(/Proveedor ([ABC]) \(ficticio\)/g)].map((m) => m[1]);
-    const screen = renderRunScreen(s, { runId: "x", modeLine: "", trace: [] });
+    const screen = renderRunScreen(s, { runId: "x", cost: costSummary({ provider: "mock" }, []), trace: [] });
     const report = renderReportHtml(s, { generatedAt: "", requirement: REQUIREMENT });
     expect(order(screen)).toEqual(["B", "A", "C"]);
     expect(order(report).slice(-3)).toEqual(["B", "A", "C"]);
@@ -78,5 +79,15 @@ describe("flujo completo con las 4 cotizaciones del caso", () => {
     expect(Number.isNaN(Date.parse(human?.at ?? ""))).toBe(false);
     const report = renderReportHtml(s, { generatedAt: "", requirement: REQUIREMENT });
     expect(report).toContain(`Revisora · ${new Date(human?.at ?? "").toLocaleString("es-VE")}`);
+  });
+
+  it("rechazar también queda registrado como decisión de una persona, y nada se envía", async () => {
+    const { graph, thread, state } = setup();
+    await graph.invoke({}, thread);
+    await graph.invoke(new Command({ resume: { action: "reject", actor: "Revisor" } }), thread);
+    const s = await state();
+    expect(s.approval).toEqual({ status: "rejected", actor: "Revisor" });
+    expect(s.inquiries.every((q) => q.status === "rejected")).toBe(true);
+    expect(s.decisions.at(-1)).toMatchObject({ origin: "human", actor: "Revisor", decision: "Borradores rechazados." });
   });
 });

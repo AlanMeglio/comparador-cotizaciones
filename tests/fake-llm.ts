@@ -18,6 +18,10 @@ export type FakeLlm = {
   calls: FakeCall[];
   /** Status codes to answer before the normal response, one per request. */
   failWith: number[];
+  /** Delay before answering a model call, to behave like a real model. */
+  delayMs: number;
+  /** Documents whose answer is broken JSON, to test that one bad answer does not stop the rest. */
+  brokenJsonFor: string[];
   /** When set, any other key gets 401. */
   validKey?: string;
   /** Model ids the list endpoint returns. Defaults to every provider's default model. */
@@ -32,6 +36,8 @@ export async function startFakeLlm(): Promise<FakeLlm> {
     baseUrl: "",
     calls: [],
     failWith: [],
+    delayMs: 0,
+    brokenJsonFor: [],
     models: PROVIDER_LIST.map((p) => p.defaultModel),
     close: async () => {},
   };
@@ -51,9 +57,11 @@ export async function startFakeLlm(): Promise<FakeLlm> {
     if (status) return json(status, { error: "fake failure" });
 
     if (req.method === "GET") return json(200, { data: fake.models.map((id) => ({ id })) });
+    if (fake.delayMs > 0) await new Promise((r) => setTimeout(r, fake.delayMs));
 
     // In the serialized body the quotes around the file name are escaped: file=\"A.txt\".
     const docId = /file=\\"([\w-]+)\.txt/.exec(text)?.[1] ?? "";
+    if (fake.brokenJsonFor.includes(docId)) return json(200, { choices: [{ message: { content: "{ not json" } }] });
     const extraction = JSON.parse(readFileSync(join(fixturesDir, `${docId}.json`), "utf8"));
     return req.url?.endsWith("/messages")
       ? json(200, {

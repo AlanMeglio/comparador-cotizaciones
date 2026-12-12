@@ -20,14 +20,15 @@ export const COLORS = {
   ok: "#1f5d3a",
 } as const;
 
-export function page(title: string, body: string): string {
+/** `refreshSeconds` reloads the page by itself (progress screens), with no JavaScript. */
+export function page(title: string, body: string, refreshSeconds?: number): string {
   const c = COLORS;
   return `<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title>
+<title>${esc(title)}</title>${refreshSeconds ? `\n<meta http-equiv="refresh" content="${refreshSeconds}">` : ""}
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:${c.paper};color:${c.ink};font-family:Montserrat,"Segoe UI",Arial,sans-serif}

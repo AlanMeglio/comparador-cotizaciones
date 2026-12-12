@@ -9,10 +9,12 @@ import { PROVIDERS, type ProviderId } from "../extraction/providers/registry.js"
 import { isLive, liveConfig, loadConfig } from "../infra/env.js";
 import { renderErrorPage } from "../report/error-page.js";
 import { keyCheckNotice, type Notice } from "../report/messages.js";
+import { renderProgressPage } from "../report/progress-page.js";
 import { renderReportHtml } from "../report/report.js";
 import { renderRunScreen } from "../report/run-screen.js";
 import { renderStartScreen } from "../report/start-screen.js";
-import { type AppPaths, modeLine, type RunSession, saveOutputs, startRun } from "./run.js";
+import { modelLabel } from "./cost.js";
+import { type AppPaths, type RunSession, saveOutputs, sessionCost, startRun } from "./run.js";
 
 const MAX_BODY_BYTES = 10_000;
 
@@ -27,7 +29,7 @@ class BodyTooLarge extends Error {}
 const ApprovalForm = z.object({
   action: z.enum(["approve", "reject"]),
   actor: z.string().trim().min(1).max(60),
-  token: z.string().max(64),
+  approval_token: z.string().max(64),
 });
 
 export type AppOptions = {
@@ -41,6 +43,9 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
   let busy = false;
   // Per-run secret rendered in the approval form: a request that did not load the page cannot approve.
   let approvalToken = "";
+  // A run in progress (shown as a self-refreshing page) and whether the last one crashed.
+  let running: { label: string; startedAt: number } | null = null;
+  let runFailed = false;
 
   const envConfig = loadConfig(env);
   const envModel =
@@ -52,7 +57,7 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
   const runScreen = (s: RunSession) =>
     renderRunScreen(s.state, {
       runId: s.id,
-      modeLine: modeLine(s),
+      cost: sessionCost(s),
       trace: s.trace.steps,
       interactive: true,
       approvalToken,
@@ -83,51 +88,104 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
     const route = `${req.method} ${url.pathname}`;
 
     if (route === "GET /") return send(res, 200, start());
-    if (route === "GET /corrida") return session ? send(res, 200, runScreen(session)) : redirect(res, "/");
+    if (route === "GET /corrida") {
+      if (running) {
+        const seconds = Math.round((Date.now() - running.startedAt) / 1000);
+        return send(res, 200, renderProgressPage(running.label, seconds));
+      }
+      if (runFailed) {
+        return send(
+          res,
+          500,
+          renderErrorPage(
+            "La corrida se interrumpió",
+            "El detalle quedó en la terminal donde corre el sistema. Vuelva al inicio y pruebe de nuevo.",
+          ),
+        );
+      }
+      return session ? send(res, 200, runScreen(session)) : redirect(res, "/");
+    }
     if (route === "GET /informe.html") {
       if (!session) return redirect(res, "/");
-      const meta = { generatedAt: new Date().toLocaleString("es-VE"), requirement: REQUIREMENT };
+      const meta = {
+        generatedAt: new Date().toLocaleString("es-VE"),
+        requirement: REQUIREMENT,
+        cost: sessionCost(session),
+      };
       return send(res, 200, renderReportHtml(session.state, meta));
     }
 
-    if (route === "POST /corrida") return exclusive(res, () => startFromForm(req, res));
+    if (route === "POST /corrida") {
+      if (busy) return send(res, 409, busyPage());
+      busy = true;
+      let launched = false;
+      try {
+        launched = await startFromForm(req, res);
+      } finally {
+        // Errors before launch (bad key, bad form) free the server at once; a launched run frees it when done.
+        if (!launched) busy = false;
+      }
+      return;
+    }
     if (route === "POST /aprobacion") return exclusive(res, () => approveFromForm(req, res));
 
     send(res, 404, renderErrorPage("Esta página no existe", "Vuelva al inicio para correr el flujo."));
   }
 
-  async function startFromForm(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    {
-      const form = RunForm.safeParse(await readForm(req));
-      if (!form.success) {
-        return send(
-          res,
-          400,
-          start({
-            keyNotice: { title: "La API key es demasiado larga", detail: "Revise que haya pegado solo la clave." },
-          }),
-        );
-      }
-      const key = form.data.apiKey.trim();
-      let config = envConfig.ok ? envConfig.value : ({ provider: "mock" } as const);
-      if (key) {
-        // The key alone decides the provider; it is checked before running so a bad key fails here, clearly.
-        const chosen = form.data.provider ? PROVIDERS[form.data.provider] : null;
-        const resolved = await resolveKey(key, chosen, options.baseUrlOverride);
-        if (!resolved.ok) return send(res, 400, start({ keyNotice: keyCheckNotice(resolved.error) }));
-        config = liveConfig(resolved.value.provider, key, resolved.value.model, options.baseUrlOverride);
-      } else if (!envConfig.ok) {
-        return send(
-          res,
-          400,
-          start({ pageNotice: { title: "La configuración de .env tiene un error", detail: envConfig.error } }),
-        );
-      }
-      session = await startRun(config, paths);
-      approvalToken = randomBytes(16).toString("hex");
-      await saveOutputs(session, paths.outDir);
-      return redirect(res, "/corrida");
+  /** Checks the form and the key, then starts the run in the background. True when a run was launched. */
+  async function startFromForm(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+    const form = RunForm.safeParse(await readForm(req));
+    if (!form.success) {
+      send(
+        res,
+        400,
+        start({
+          keyNotice: { title: "La API key es demasiado larga", detail: "Revise que haya pegado solo la clave." },
+        }),
+      );
+      return false;
     }
+    const key = form.data.apiKey.trim();
+    let config = envConfig.ok ? envConfig.value : ({ provider: "mock" } as const);
+    if (key) {
+      // The key alone decides the provider; it is checked before running so a bad key fails here, clearly.
+      const chosen = form.data.provider ? PROVIDERS[form.data.provider] : null;
+      const resolved = await resolveKey(key, chosen, options.baseUrlOverride);
+      if (!resolved.ok) {
+        send(res, 400, start({ keyNotice: keyCheckNotice(resolved.error) }));
+        return false;
+      }
+      config = liveConfig(resolved.value.provider, key, resolved.value.model, options.baseUrlOverride);
+    } else if (!envConfig.ok) {
+      send(
+        res,
+        400,
+        start({ pageNotice: { title: "La configuración de .env tiene un error", detail: envConfig.error } }),
+      );
+      return false;
+    }
+    session = null;
+    runFailed = false;
+    running = {
+      label: modelLabel(config),
+      startedAt: Date.now(),
+    };
+    void startRun(config, paths)
+      .then(async (s) => {
+        await saveOutputs(s, paths.outDir);
+        approvalToken = randomBytes(16).toString("hex");
+        session = s;
+      })
+      .catch((err: unknown) => {
+        runFailed = true;
+        console.error(err instanceof Error ? err.stack : "unknown error");
+      })
+      .finally(() => {
+        running = null;
+        busy = false;
+      });
+    redirect(res, "/corrida");
+    return true;
   }
 
   async function approveFromForm(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -137,7 +195,7 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
     }
     const form = ApprovalForm.safeParse(await readForm(req));
     if (!form.success) return send(res, 400, runScreen(session));
-    if (!sameSecret(form.data.token, approvalToken)) {
+    if (!sameSecret(form.data.approval_token, approvalToken)) {
       return send(
         res,
         403,

@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { defaultPaths, modeLine, type RunSession, saveOutputs, startRun } from "./app/run.js";
+import { tokensText, usdText } from "./app/cost.js";
+import { defaultPaths, type RunSession, saveOutputs, sessionCost, startRun } from "./app/run.js";
 import type { ApprovalAnswer } from "./graph/graph.js";
 import { loadConfig } from "./infra/env.js";
 import { ORIGIN_LABEL } from "./report/html.js";
@@ -24,7 +25,11 @@ async function main(): Promise<number> {
 
   const session = await startRun(config.value, paths);
   await write(session, paths.outDir);
-  console.log(`Corrida ${session.id} · ${modeLine(session)}`);
+  const cost = sessionCost(session);
+  console.log(`Corrida ${session.id} · Modelo: ${cost.modelLabel}`);
+  console.log(
+    `Costo: ${usdText(cost.total.usd)} · ${tokensText(cost.total.inputTokens)} tokens de entrada, ${tokensText(cost.total.outputTokens)} de salida`,
+  );
   for (const d of session.state.decisions) console.log(`  [${ORIGIN_LABEL[d.origin]}] ${d.subject}: ${d.decision}`);
   console.log(`\nDetenido en aprobación humana. Pantalla: ${join(paths.outDir, "index.html")}`);
 
@@ -42,7 +47,7 @@ async function main(): Promise<number> {
 
 async function write(s: RunSession, outDir: string): Promise<void> {
   await saveOutputs(s, outDir);
-  const screen = renderRunScreen(s.state, { runId: s.id, modeLine: modeLine(s), trace: s.trace.steps });
+  const screen = renderRunScreen(s.state, { runId: s.id, cost: sessionCost(s), trace: s.trace.steps });
   await writeFile(join(outDir, "index.html"), screen);
 }
 
