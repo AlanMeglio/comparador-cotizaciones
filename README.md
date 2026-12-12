@@ -5,7 +5,7 @@ Compara cotizaciones de un generador de al menos **1.200 kW COP** y prepara las 
 Todos los datos son ficticios.
 
 - **Manual de uso**, pantalla por pantalla: [docs/manual.md](docs/manual.md)
-- **Demo en video** (2–3 minutos): [docs/demo.mp4](docs/demo.mp4)
+- **Demo en video** (3 minutos): https://alanmeglio.github.io/comparador-cotizaciones/ (el archivo está en [docs/demo.mp4](docs/demo.mp4))
 
 ## Decisiones principales
 
