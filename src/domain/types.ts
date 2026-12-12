@@ -68,4 +68,7 @@ export type ExtractionError =
   | { kind: "llm_timeout" }
   | { kind: "schema_invalid"; issues: string[] }
   | { kind: "quote_not_in_source"; field: QuoteField; line: number; quote: string }
+  | { kind: "partial_quote"; field: QuoteField; line: number; quote: string }
+  | { kind: "wrong_field_line"; field: QuoteField; line: number; quote: string }
+  | { kind: "missing_not_stated"; field: QuoteField; line: number; quote: string }
   | { kind: "unparseable_value"; field: QuoteField; quote: string };

@@ -11,16 +11,25 @@ Requiere Node 22.13 o superior.
 ```bash
 npm install
 npm start           # abre http://localhost:3000 en el navegador
-npm test            # 22 tests
+npm test
 ```
 
 En la pantalla inicial, **Correr el flujo** funciona sin configurar nada: usa el modo de prueba, con respuestas grabadas, sin llamadas a ninguna API y con costo USD 0.
 
-Para probarlo con un modelo real, se abre **Usar un modelo real con su API key (opcional)** y se pegan la clave y el modelo. El proveedor se deduce de la clave: las de Anthropic (`sk-ant-…`) van a la API Messages de Anthropic, y cualquier otra a una API compatible con Chat Completions de OpenAI. Con la URL base sirve también para Azure OpenAI, OpenRouter u Ollama.
+Para probarlo con un modelo real, se abre **Probar con un modelo real (opcional)** y se pega la API key. Nada más:
 
-La clave se usa solo en ese proceso local: no se guarda en disco, no se registra y no vuelve a mostrarse. El servidor escucha solo en `127.0.0.1`. También se puede dejar en `.env` (ver `.env.example`), que está en `.gitignore`.
+| Proveedor | Cómo se reconoce | Modelo por defecto |
+|---|---|---|
+| OpenAI | `sk-proj-`, `sk-svcacct-`, `sk-admin-` | `gpt-5.4-mini` |
+| Anthropic | `sk-ant-` | `claude-haiku-5-5` |
+| Google Gemini | `AIza` | `gemini-3.5-flash-lite` |
+| OpenRouter | `sk-or-` | `google/gemini-3.5-flash-lite` |
+| Groq | `gsk_` | `openai/gpt-oss-20b` |
+| xAI | `xai-` | `grok-4.20-0309-non-reasoning` |
+| DeepSeek | se elige en la lista | `deepseek-flash` |
+| Mistral | se elige en la lista | `mistral-small-latest` |
 
-El flujo corre, se detiene en la aprobación y desde la misma pantalla se aprueban o rechazan los borradores. Las dos llamadas a los modelos van por HTTP directo, sin SDK.
+Antes de correr, el sistema comprueba la clave con el listado de modelos del proveedor, que no gasta tokens. Si falla, explica el motivo: clave rechazada, sin saldo o límite de uso, modelo no habilitado o sin conexión. Los modelos son chicos y baratos porque la IA solo ubica texto. Se verificaron contra la documentación de cada proveedor el 12/12/2026.
 
 | Ruta | Qué es |
 |---|---|
@@ -28,9 +37,9 @@ El flujo corre, se detiene en la aprobación y desde la misma pantalla se aprueb
 | `/corrida` | Etapas del flujo, aprobación y borradores |
 | `/informe.html` | Informe: comparación, registro de decisiones y borradores |
 
-Cada corrida deja en `out/` el informe (`informe.html` y `informe.md`), `trace.json` con latencia, tokens y costo por etapa, y `runs.sqlite`.
+Cada corrida deja en `out/` el informe (`informe.html` e `informe.md`), `trace.json` con latencia, tokens y costo por etapa, y `runs.sqlite`.
 
-Sin navegador: `npm run cli` corre el mismo flujo y pregunta la aprobación en la terminal (`--approve --actor=nombre` para no preguntar).
+Sin navegador: `npm run cli` corre el mismo flujo y pregunta la aprobación en la terminal (`--approve --actor=nombre` para no preguntar). Toma el modelo de `.env` (ver `.env.example`).
 
 ## Cómo funciona
 
@@ -67,20 +76,31 @@ Cada decisión queda en el registro con su origen (**Regla**, **IA** o **Persona
 
 **Seguridad**
 - No hay credenciales en el repo: `.env` está en `.gitignore` y `.env.example` va sin valores.
+- La API key pegada en la pantalla vive solo en la memoria del proceso. No se escribe en `out/`, no aparece en ninguna respuesta HTML ni en los logs. Los tests lo verifican sobre el HTML, `informe.*`, `trace.json` y `runs.sqlite`.
+- Cada clave se envía **solo** al proveedor al que pertenece. Si el formato no alcanza para saberlo, no se prueba en varios proveedores: se pide elegirlo.
+- Los errores de los proveedores se guardan solo como código HTTP. El texto se descarta, porque algunos proveedores repiten parte de la clave.
+- El servidor escucha solo en `127.0.0.1` y rechaza pedidos con otro `Host` (DNS rebinding) y formularios de otro sitio (`Origin` y `Sec-Fetch-Site`, CSRF). Las páginas no tienen JavaScript; la CSP es `default-src 'none'` y prohíbe iframes. Envía `nosniff` y `no-referrer`, y los formularios están limitados a 10 KB.
 - Prompt injection: el documento va entre delimitadores y marcado como dato. El modelo no tiene herramientas para actuar. Su respuesta solo puede tener la forma del schema y cada cita se contrasta con el texto real.
 - Todo texto de proveedor se escapa al generar HTML.
 - La aprobación es un paso del grafo. No hay ruta de envío.
+- Una sola corrida o aprobación a la vez: un segundo pedido recibe 409. Cada corrida tiene un ID con milisegundos y un sufijo aleatorio, así dos corridas nunca se pisan.
+- Aprobar exige un token aleatorio por corrida que viene en la pantalla y se compara en tiempo constante. Eso bloquea los formularios de otros sitios, pero no a otro proceso de la misma máquina que lea la pantalla primero: por eso el servidor escucha solo en `127.0.0.1` y en producción la aprobación iría con usuario logueado. Una corrida sin cotizaciones leídas no se puede aprobar.
+- **La IA no puede cambiar un número**: la cita tiene que estar en la línea indicada y no puede cortar un número. `USD 1` sacado de `USD 185.000` se rechaza. La línea citada tiene que ser la de ese dato (una línea de flete no sirve como precio), y un dato solo cuenta como "no indicado" si la línea lo dice ("no indicada", "a confirmar"…). Lo que el modelo informa como "no mencionado" no se puede verificar contra el texto; si un documento esconde un dato, el sistema lo trata como faltante y se lo pregunta al proveedor, nunca lo completa.
+- El texto de los proveedores se trata como no confiable: se descartan los caracteres de control al leerlo, se escapa en HTML y en Markdown, y no puede cerrar el delimitador `<document>` del prompt.
+- La URL de cada proveedor está fija en el código. No hay una URL configurable que permita mandar la clave a otro lado.
 - El campo **Su nombre** de la aprobación no es autenticación: cualquiera puede escribir cualquier nombre. Sirve para que la demo registre quién decidió y cuándo. En producción la aprobación usaría el usuario logueado (por ejemplo, Supabase Auth o el SSO de la empresa) y un permiso por rol para aprobar, y el nombre saldría de la sesión, no de un campo de texto.
 
 **Errores**
 - Son tipos explícitos (`Result` y `ExtractionError`), no excepciones tragadas.
-- Timeout de 20 s y hasta 3 intentos con backoff, solo para 408, 429 y 5xx.
+- Timeout de 20 s y hasta 3 intentos con backoff, solo para 408, 429 y 5xx. Si un proveedor rechaza `json_schema`, se reintenta una vez en modo JSON y Zod valida igual.
+- Si ninguna cotización se puede leer (clave revocada, sin saldo), la pantalla lo explica y ofrece correr sin clave en vez de mostrar una aprobación vacía.
 - Un schema inválido, una cita que no aparece o un valor ilegible llevan la cotización a revisión humana. Queda fuera de la comparación, no se adivina.
 
 **Costos**
 - Los duplicados no se mandan al modelo.
 - Cada documento se recorta a 8.000 caracteres y la salida tiene un máximo de 1.200 tokens.
-- `trace.json` registra tokens y costo por etapa. El precio por token se configura en `.env`. Si no está, el costo figura como desconocido, no como cero.
+- `trace.json` registra tokens y costo por etapa, con los precios publicados de los modelos por defecto cuando se conocen. Si no hay precio, el costo figura como desconocido, no como cero.
+- Comprobar la clave usa el listado de modelos: no consume tokens.
 
 ## Herramientas
 
@@ -97,7 +117,7 @@ Cada decisión queda en el registro con su origen (**Regla**, **IA** o **Persona
 
 ```
 src/domain/       tipos, Result y reglas puras (power, fx, duplicates, missing, rank, parse) + analyze
-src/extraction/   schema Zod, prompt, verificación de citas, mock y proveedores (openai, anthropic)
+src/extraction/   schema Zod, prompt, verificación de citas, mock y proveedores (tabla, chequeo de clave, compatible con OpenAI, Anthropic)
 src/graph/        grafo de LangGraph
 src/app/          una corrida (compartida por la web y la CLI) y el servidor local
 src/web.ts        entrada web · src/cli.ts entrada de terminal

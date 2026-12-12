@@ -39,7 +39,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Result<Config, string> {
   }
   const apiKey = env.LLM_API_KEY?.trim();
   if (!apiKey) return err(`LLM_PROVIDER=${id} necesita LLM_API_KEY en .env.`);
-  const config = liveConfig(PROVIDERS[id], apiKey, env.LLM_MODEL?.trim(), env.LLM_BASE_URL?.trim());
+  // No base URL from .env: a configurable URL would be a way to send the key somewhere else.
+  const config = liveConfig(PROVIDERS[id], apiKey, env.LLM_MODEL?.trim());
   const input = Number(env.LLM_PRICE_INPUT_PER_MTOK);
   const output = Number(env.LLM_PRICE_OUTPUT_PER_MTOK);
   if (input > 0 && output > 0) config.prices = { inputPerMTok: input, outputPerMTok: output };

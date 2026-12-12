@@ -1,5 +1,6 @@
 // Local web server: start screen (optional API key), run screen with approval, and the report.
 // Listens on 127.0.0.1 only. The key lives in memory for the current run and is never written or logged.
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
 import { REQUIREMENT } from "../case.js";
@@ -26,6 +27,7 @@ class BodyTooLarge extends Error {}
 const ApprovalForm = z.object({
   action: z.enum(["approve", "reject"]),
   actor: z.string().trim().min(1).max(60),
+  token: z.string().max(64),
 });
 
 export type AppOptions = {
@@ -35,15 +37,39 @@ export type AppOptions = {
 
 export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppOptions = {}): Server {
   let session: RunSession | null = null;
+  // One run or approval at a time: a second request waits for nothing and gets a clear 409.
+  let busy = false;
+  // Per-run secret rendered in the approval form: a request that did not load the page cannot approve.
+  let approvalToken = "";
 
   const envConfig = loadConfig(env);
   const envModel =
     envConfig.ok && isLive(envConfig.value) ? `${envConfig.value.provider.label} · ${envConfig.value.model}` : null;
 
-  const start = (notice?: Notice) => renderStartScreen({ envModel, notice, hasRun: session !== null });
+  const start = (notices: { keyNotice?: Notice; pageNotice?: Notice } = {}) =>
+    renderStartScreen({ envModel, ...notices, hasRun: session !== null });
 
   const runScreen = (s: RunSession) =>
-    renderRunScreen(s.state, { runId: s.id, modeLine: modeLine(s), trace: s.trace.steps, interactive: true });
+    renderRunScreen(s.state, {
+      runId: s.id,
+      modeLine: modeLine(s),
+      trace: s.trace.steps,
+      interactive: true,
+      approvalToken,
+    });
+
+  const busyPage = () =>
+    renderErrorPage("Hay una corrida en curso", "Espere a que termine y vuelva a intentarlo. Nada se perdió.");
+
+  async function exclusive(res: ServerResponse, work: () => Promise<void>): Promise<void> {
+    if (busy) return send(res, 409, busyPage());
+    busy = true;
+    try {
+      await work();
+    } finally {
+      busy = false;
+    }
+  }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     // DNS rebinding: only answer requests addressed to this machine by name or loopback IP.
@@ -64,13 +90,22 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
       return send(res, 200, renderReportHtml(session.state, meta));
     }
 
-    if (route === "POST /corrida") {
+    if (route === "POST /corrida") return exclusive(res, () => startFromForm(req, res));
+    if (route === "POST /aprobacion") return exclusive(res, () => approveFromForm(req, res));
+
+    send(res, 404, renderErrorPage("Esta página no existe", "Vuelva al inicio para correr el flujo."));
+  }
+
+  async function startFromForm(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    {
       const form = RunForm.safeParse(await readForm(req));
       if (!form.success) {
         return send(
           res,
           400,
-          start({ title: "La API key es demasiado larga", detail: "Revise que haya pegado solo la clave." }),
+          start({
+            keyNotice: { title: "La API key es demasiado larga", detail: "Revise que haya pegado solo la clave." },
+          }),
         );
       }
       const key = form.data.apiKey.trim();
@@ -79,32 +114,46 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
         // The key alone decides the provider; it is checked before running so a bad key fails here, clearly.
         const chosen = form.data.provider ? PROVIDERS[form.data.provider] : null;
         const resolved = await resolveKey(key, chosen, options.baseUrlOverride);
-        if (!resolved.ok) return send(res, 400, start(keyCheckNotice(resolved.error)));
+        if (!resolved.ok) return send(res, 400, start({ keyNotice: keyCheckNotice(resolved.error) }));
         config = liveConfig(resolved.value.provider, key, resolved.value.model, options.baseUrlOverride);
       } else if (!envConfig.ok) {
-        return send(res, 400, start({ title: "La configuración de .env tiene un error", detail: envConfig.error }));
+        return send(
+          res,
+          400,
+          start({ pageNotice: { title: "La configuración de .env tiene un error", detail: envConfig.error } }),
+        );
       }
       session = await startRun(config, paths);
+      approvalToken = randomBytes(16).toString("hex");
       await saveOutputs(session, paths.outDir);
       return redirect(res, "/corrida");
     }
+  }
 
-    if (route === "POST /aprobacion") {
-      if (session?.state.approval?.status !== "pending") return redirect(res, "/corrida");
-      const form = ApprovalForm.safeParse(await readForm(req));
-      if (!form.success) return send(res, 400, runScreen(session));
-      await session.resume(form.data);
-      await saveOutputs(session, paths.outDir);
+  async function approveFromForm(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // Nothing to approve: no run, already decided, or a run where no quote could be read.
+    if (session?.state.approval?.status !== "pending" || session.state.quotes.length === 0) {
       return redirect(res, "/corrida");
     }
-
-    send(res, 404, renderErrorPage("Esta página no existe", "Vuelva al inicio para correr el flujo."));
+    const form = ApprovalForm.safeParse(await readForm(req));
+    if (!form.success) return send(res, 400, runScreen(session));
+    if (!sameSecret(form.data.token, approvalToken)) {
+      return send(
+        res,
+        403,
+        renderErrorPage(
+          "Aprobación rechazada",
+          "El formulario venció o no salió de esta pantalla. Vuelva a la corrida y apruebe desde ahí.",
+        ),
+      );
+    }
+    await session.resume({ action: form.data.action, actor: form.data.actor });
+    await saveOutputs(session, paths.outDir);
+    return redirect(res, "/corrida");
   }
 
   return createServer((req, res) => {
     handle(req, res).catch((e: unknown) => {
-      // Our errors never carry the key; the stack trace stays in the server terminal.
-      console.error(e);
       if (e instanceof BodyTooLarge) {
         send(
           res,
@@ -113,6 +162,8 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
         );
         return;
       }
+      // Only the stack trace, in the server terminal. Request data (and so a key) is never logged.
+      console.error(e instanceof Error ? e.stack : "unknown error");
       if (!res.headersSent) {
         send(
           res,
@@ -173,4 +224,10 @@ function isSameOrigin(req: IncomingMessage): boolean {
   } catch {
     return false;
   }
+}
+
+function sameSecret(given: string, expected: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return expected.length > 0 && a.length === b.length && timingSafeEqual(a, b);
 }

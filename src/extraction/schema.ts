@@ -8,7 +8,7 @@ export const RawField = z
   .object({
     status: z.enum(["found", "stated_missing", "not_mentioned"]),
     line: z.number().int().positive().nullable(),
-    quote: z.string().max(300).nullable(),
+    quote: z.string().trim().min(3).max(300).nullable(),
   })
   .strict()
   .refine((f) => f.status === "not_mentioned" || (f.line !== null && f.quote !== null), {

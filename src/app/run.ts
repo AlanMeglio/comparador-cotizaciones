@@ -1,4 +1,5 @@
 // One run of the workflow, shared by the CLI and the local web server.
+import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Command } from "@langchain/langgraph";
@@ -32,7 +33,8 @@ export type RunSession = {
 };
 
 export async function startRun(config: Config, paths: AppPaths): Promise<RunSession> {
-  const id = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  // Milliseconds plus a random suffix: two runs in the same second never overwrite each other.
+  const id = `${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 23)}-${randomBytes(2).toString("hex")}`;
   const trace = new Trace(modeId(config), isLive(config) ? config.prices : null);
   const graph = buildGraph({
     quotesDir: paths.quotesDir,

@@ -13,6 +13,11 @@ export function keyCheckNotice(e: KeyCheckError): Notice {
         title: `${e.provider.label} rechazó la API key`,
         detail: `Revise que esté completa, sin espacios al principio ni al final, y que siga activa. ${RUN_WITHOUT_KEY}`,
       };
+    case "provider_mismatch":
+      return {
+        title: `La clave parece de ${e.detected.label}, pero eligió ${e.chosen.label}`,
+        detail: "Por seguridad no se envió a ningún proveedor. Elija el correcto o deje 'Reconocerlo por la clave'.",
+      };
     case "unknown_format":
       return {
         title: "Elija de qué proveedor es la clave",
@@ -51,6 +56,12 @@ export function extractionErrorText(e: ExtractionError): string {
       return "la respuesta del modelo no tiene el formato esperado";
     case "quote_not_in_source":
       return `el modelo citó un texto que no está en la línea ${e.line}`;
+    case "wrong_field_line":
+      return `el modelo citó la línea ${e.line}, que no corresponde a ese dato`;
+    case "partial_quote":
+      return `el modelo citó solo una parte de un número en la línea ${e.line}`;
+    case "missing_not_stated":
+      return `el modelo marcó un dato como faltante, pero la línea ${e.line} no dice eso`;
     case "unparseable_value":
       return "un valor citado no se pudo leer";
   }

@@ -11,6 +11,8 @@ export type ScreenMeta = {
   trace: TraceStep[];
   /** Served by the local server: approval happens on this screen instead of the terminal. */
   interactive?: boolean;
+  /** Secret the server expects back with the approval. */
+  approvalToken?: string;
 };
 
 type Stage = { name: string; detail: string; waiting?: boolean };
@@ -127,6 +129,7 @@ export function renderRunScreen(s: RunState, meta: ScreenMeta): string {
   const approvalForm =
     meta.interactive && pending && !failed
       ? `<form method="post" action="/aprobacion" style="margin:0 0 32px;padding-bottom:28px;border-bottom:1px solid #d5d8d5;display:flex;flex-wrap:wrap;gap:12px;align-items:end">
+  <input type="hidden" name="token" value="${esc(meta.approvalToken ?? "")}">
   <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">Su nombre
     <input name="actor" required maxlength="60" autocomplete="name" style="font:15px Montserrat,Arial,sans-serif;padding:11px 12px;border:1px solid #4c5252;border-radius:3px;min-width:220px;background:#fff">
   </label>

@@ -118,6 +118,13 @@ ${esc(q.body)}</div>
   return page("Informe de comparación", body);
 }
 
+/** Supplier text in Markdown: no table breaks, no raw HTML. */
+const md = (s: string | number): string =>
+  String(s)
+    .replace(/[\\|]/g, (c) => `\\${c}`)
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+
 export function renderReportMarkdown(s: RunState, { generatedAt, requirement }: ReportMeta): string {
   const lines = [
     "# Informe de comparación de cotizaciones",
@@ -132,9 +139,9 @@ export function renderReportMarkdown(s: RunState, { generatedAt, requirement }: 
       const price = i.price
         ? `${usd(i.price.usd.cents)}${i.price.fx ? ` (${money(i.price.original)})` : ""}`
         : "No indicado";
-      return `| ${i.quote.docId} | ${fieldText(i.quote.power, powerText)} | ${price} | ${fieldText(i.quote.deliveryDays, (d) => `${d} días`)} | ${fieldText(i.quote.warrantyMonths, (m) => `${m} meses`)} | ${resultText(i).text} |`;
+      return `| ${md(i.quote.docId)} | ${md(fieldText(i.quote.power, powerText))} | ${md(price)} | ${md(fieldText(i.quote.deliveryDays, (d) => `${d} días`))} | ${md(fieldText(i.quote.warrantyMonths, (m) => `${m} meses`))} | ${md(resultText(i).text)} |`;
     }),
-    ...s.duplicates.map((d) => `| ${d.duplicate} | Copia exacta de ${d.of} | | | | No se cuenta |`),
+    ...s.duplicates.map((d) => `| ${md(d.duplicate)} | Copia exacta de ${md(d.of)} | | | | No se cuenta |`),
     "",
     `Faltan en todas las ofertas: ${missingInAll(s).join(", ")}.`,
     "",
@@ -142,12 +149,19 @@ export function renderReportMarkdown(s: RunState, { generatedAt, requirement }: 
     "",
     ...s.decisions.map(
       (d) =>
-        `- **${ORIGIN_LABEL[d.origin]}** · ${d.subject} · ${d.decision} ${d.reason}${decisionMeta(d) ? ` _(${decisionMeta(d)})_` : ""}`,
+        `- **${ORIGIN_LABEL[d.origin]}** · ${md(d.subject)} · ${md(d.decision)} ${md(d.reason)}${decisionMeta(d) ? ` _(${md(decisionMeta(d))})_` : ""}`,
     ),
     "",
     "## Borradores de consulta (no enviados)",
     "",
-    ...s.inquiries.flatMap((q) => [`### ${q.supplier} · ${q.status}`, "", `Asunto: ${q.subject}`, "", q.body, ""]),
+    ...s.inquiries.flatMap((q) => [
+      `### ${md(q.supplier)} · ${q.status}`,
+      "",
+      `Asunto: ${md(q.subject)}`,
+      "",
+      md(q.body),
+      "",
+    ]),
   ];
   return `${lines.join("\n")}\n`;
 }

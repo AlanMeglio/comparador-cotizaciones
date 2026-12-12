@@ -38,6 +38,13 @@ describe("servidor web local", () => {
   const post = (path: string, form: Record<string, string>, headers: Record<string, string> = {}) =>
     fetch(`${base}${path}`, { method: "POST", body: new URLSearchParams(form), headers, redirect: "follow" });
 
+  /** Approves like a browser does: reads the token from the run screen and sends it back. */
+  const approve = async (form: Record<string, string>) => {
+    const screen = await (await fetch(`${base}/corrida`)).text();
+    const token = /name="token" value="([0-9a-f]*)"/.exec(screen)?.[1] ?? "";
+    return post("/aprobacion", { ...form, token });
+  };
+
   /** Raw request, to set headers fetch does not allow (Host). */
   const raw = (headers: Record<string, string>) =>
     new Promise<number>((resolve, reject) => {
@@ -63,7 +70,7 @@ describe("servidor web local", () => {
       const paused = await (await post("/corrida", {})).text();
       expect(paused).toContain("Detenido en aprobación humana");
       expect(paused).toContain("Modo de prueba: sin llamadas a la API");
-      const done = await (await post("/aprobacion", { action: "approve", actor: "Revisora" })).text();
+      const done = await (await approve({ action: "approve", actor: "Revisora" })).text();
       expect(done).toContain("Aprobado por Revisora");
       expect(done).not.toContain('action="/aprobacion"');
       const report = await (await fetch(`${base}/informe.html`)).text();
@@ -178,9 +185,31 @@ describe("servidor web local", () => {
 
     it("el nombre de quien aprueba se escapa: no se puede inyectar HTML", async () => {
       await post("/corrida", {});
-      const html = await (await post("/aprobacion", { action: "approve", actor: "<script>x</script>" })).text();
+      const html = await (await approve({ action: "approve", actor: "<script>x</script>" })).text();
       expect(html).not.toContain("<script>x</script>");
       expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
+    });
+
+    it("aprobar sin el token de la pantalla no tiene efecto", async () => {
+      await post("/corrida", {});
+      const res = await post("/aprobacion", { action: "approve", actor: "otro proceso", token: "0".repeat(32) });
+      expect(res.status).toBe(403);
+      expect(await (await fetch(`${base}/corrida`)).text()).toContain("Detenido en aprobación humana");
+    });
+
+    it("una corrida sin cotizaciones leídas no se puede aprobar, ni siquiera por pedido directo", async () => {
+      fake.failWith = [0, 401, 401, 401];
+      await post("/corrida", { apiKey: "AIza-test" });
+      const html = await (await approve({ action: "approve", actor: "x" })).text();
+      expect(html).not.toContain("Aprobado por x");
+      expect(html).toContain("El modelo no respondió como se esperaba");
+    });
+
+    it("una clave con un proveedor elegido que no coincide no sale de la máquina", async () => {
+      const res = await post("/corrida", { apiKey: "sk-ant-x", provider: "openai" });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain("La clave parece de Anthropic, pero eligió OpenAI");
+      expect(fake.calls).toHaveLength(0);
     });
   });
 });

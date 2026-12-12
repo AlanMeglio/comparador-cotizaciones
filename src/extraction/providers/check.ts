@@ -5,6 +5,7 @@ import { type ProviderSpec, providerForKey } from "./registry.js";
 
 export type KeyCheckError =
   | { kind: "unknown_format" }
+  | { kind: "provider_mismatch"; chosen: ProviderSpec; detected: ProviderSpec }
   | { kind: "invalid_key"; provider: ProviderSpec }
   | { kind: "no_credit"; provider: ProviderSpec }
   | { kind: "model_unavailable"; provider: ProviderSpec; model: string }
@@ -24,7 +25,12 @@ export async function resolveKey(
   baseUrlOverride?: string,
   fetchFn: Fetch = fetch,
 ): Promise<Result<{ provider: ProviderSpec; model: string }, KeyCheckError>> {
-  const provider = chosen ?? providerForKey(key);
+  const detected = providerForKey(key);
+  // A distinctive prefix wins over a wrong choice in the list: the key is not sent to a provider it does not belong to.
+  if (chosen && detected && chosen.id !== detected.id) {
+    return { ok: false, error: { kind: "provider_mismatch", chosen, detected } };
+  }
+  const provider = chosen ?? detected;
   if (!provider) return { ok: false, error: { kind: "unknown_format" } };
   const model = provider.defaultModel;
   const res = await checkKey(provider, key, model, baseUrlOverride ?? provider.baseUrl, fetchFn);
@@ -50,6 +56,7 @@ async function checkKey(
   } catch {
     return { ok: false, error: { kind: "unreachable", provider } };
   }
+  if (!res.ok) await res.body?.cancel();
   if (res.status === 401 || res.status === 403 || res.status === 400)
     return { ok: false, error: { kind: "invalid_key", provider } };
   if (res.status === 402 || res.status === 429) return { ok: false, error: { kind: "no_credit", provider } };

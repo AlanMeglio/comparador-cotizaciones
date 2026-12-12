@@ -12,7 +12,9 @@ When a record_extraction tool is available, answer only by calling it.`;
 
 /** Numbered lines so the model can cite them; the document is capped to bound cost. */
 export function documentMessage(doc: Doc): string {
+  // Supplier text cannot close the delimiter and pose as instructions outside it.
   const numbered = doc.lines
+    .map((l) => l.replace(/<\/?document/gi, (m) => m.replace("<", "‹")))
     .map((l, i) => `${i + 1}: ${l}`)
     .join("\n")
     .slice(0, MAX_DOC_CHARS);
