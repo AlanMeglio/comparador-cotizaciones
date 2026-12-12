@@ -134,6 +134,8 @@ export function buildGraph(deps: Deps) {
             decision: answer.action === "approve" ? "Borradores aprobados. No se envían." : "Borradores rechazados.",
             reason: "Decisión de una persona en el punto de aprobación del flujo.",
             origin: "human",
+            actor: answer.actor,
+            at: new Date().toISOString(),
             evidence: [],
           } satisfies Decision,
         ],

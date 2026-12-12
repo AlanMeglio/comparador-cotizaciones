@@ -57,6 +57,9 @@ export type Decision = {
   reason: string;
   origin: DecisionOrigin;
   ruleId?: string;
+  /** Human decisions: who decided and when (ISO 8601). */
+  actor?: string;
+  at?: string;
   evidence: SourceRef[];
 };
 

@@ -70,6 +70,7 @@ Cada decisión queda en el registro con su origen (**Regla**, **IA** o **Persona
 - Prompt injection: el documento va entre delimitadores y marcado como dato. El modelo no tiene herramientas para actuar. Su respuesta solo puede tener la forma del schema y cada cita se contrasta con el texto real.
 - Todo texto de proveedor se escapa al generar HTML.
 - La aprobación es un paso del grafo. No hay ruta de envío.
+- El campo **Su nombre** de la aprobación no es autenticación: cualquiera puede escribir cualquier nombre. Sirve para que la demo registre quién decidió y cuándo. En producción la aprobación usaría el usuario logueado (por ejemplo, Supabase Auth o el SSO de la empresa) y un permiso por rol para aprobar, y el nombre saldría de la sesión, no de un campo de texto.
 
 **Errores**
 - Son tipos explícitos (`Result` y `ExtractionError`), no excepciones tragadas.

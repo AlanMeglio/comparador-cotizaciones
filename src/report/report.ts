@@ -4,7 +4,7 @@ import { FIELD_LABELS } from "../domain/rules/missing.js";
 import type { PowerRequirement } from "../domain/rules/power.js";
 import type { Field, Power } from "../domain/types.js";
 import type { RunState } from "../graph/graph.js";
-import { esc, ORIGIN_LABEL, page, sourceText } from "./html.js";
+import { decisionMeta, esc, ORIGIN_LABEL, page } from "./html.js";
 
 const fieldText = <T>(f: Field<T>, show: (v: T) => string): string =>
   f.status === "found" ? show(f.value) : "No indicada";
@@ -77,7 +77,7 @@ export function renderReportHtml(s: RunState, { generatedAt, requirement }: Repo
       ) => `<li style="display:grid;grid-template-columns:96px 1fr;gap:20px;padding:16px 0;border-bottom:1px solid #d5d8d5">
   <span><span class="tag ${d.origin}">${ORIGIN_LABEL[d.origin]}</span></span>
   <div><p style="margin:0 0 4px;font-size:14px;line-height:1.6"><strong>${esc(d.subject)} · ${esc(d.decision)}</strong> ${esc(d.reason)}</p>
-  <p class="mono" style="margin:0">${esc([d.ruleId, ...d.evidence.map(sourceText)].filter(Boolean).join(" · ") || "sin cita")}</p></div>
+  <p class="mono" style="margin:0">${esc(decisionMeta(d) || "sin cita")}</p></div>
 </li>`,
     )
     .join("");
@@ -142,7 +142,7 @@ export function renderReportMarkdown(s: RunState, { generatedAt, requirement }: 
     "",
     ...s.decisions.map(
       (d) =>
-        `- **${ORIGIN_LABEL[d.origin]}** · ${d.subject} · ${d.decision} ${d.reason}${d.evidence.length ? ` _(${d.evidence.map(sourceText).join("; ")})_` : ""}`,
+        `- **${ORIGIN_LABEL[d.origin]}** · ${d.subject} · ${d.decision} ${d.reason}${decisionMeta(d) ? ` _(${decisionMeta(d)})_` : ""}`,
     ),
     "",
     "## Borradores de consulta (no enviados)",

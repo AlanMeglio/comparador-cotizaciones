@@ -14,8 +14,14 @@ export type Inquiry = {
   status: InquiryStatus;
 };
 
+/** Drafts for offers that cannot be compared come first: they block the decision. Then by offer. */
 export function buildInquiries(analysis: Analysis): Inquiry[] {
-  return analysis.items.flatMap(({ quote, power, missing }) => {
+  const critical = (i: Analysis["items"][number]) =>
+    i.power.kind === "not_comparable" || i.power.kind === "unknown" ? 0 : 1;
+  const ordered = [...analysis.items].sort(
+    (a, b) => critical(a) - critical(b) || a.quote.docId.localeCompare(b.quote.docId),
+  );
+  return ordered.flatMap(({ quote, power, missing }) => {
     const questions = [
       ...(power.kind === "not_comparable" || power.kind === "unknown" ? powerQuestions(power) : []),
       ...missing.filter((m) => m.field !== "power").map((m) => `${FIELD_LABELS[m.field]}.`),

@@ -5,7 +5,8 @@ import { RATES, REQUIREMENT } from "../src/case.js";
 import { MockExtractor } from "../src/extraction/mock.js";
 import { buildGraph, type RunState } from "../src/graph/graph.js";
 import { Trace } from "../src/infra/trace.js";
-import { headline } from "../src/report/report.js";
+import { headline, renderReportHtml } from "../src/report/report.js";
+import { renderRunScreen } from "../src/report/run-screen.js";
 
 const root = join(import.meta.dirname, "..");
 
@@ -53,5 +54,29 @@ describe("flujo completo con las 4 cotizaciones del caso", () => {
     expect(s.approval).toEqual({ status: "approved", actor: "revisor" });
     expect(s.inquiries.every((q) => q.status === "approved_not_sent")).toBe(true);
     expect(s.decisions.at(-1)).toMatchObject({ origin: "human", stage: "Aprobación" });
+  });
+
+  it("los borradores salen en el mismo orden en la pantalla y en el informe, con B primero por ser el crítico", async () => {
+    const { graph, thread, state } = setup();
+    await graph.invoke({}, thread);
+    const s = await state();
+    expect(s.inquiries.map((q) => q.docId)).toEqual(["B", "A", "C"]);
+    const order = (html: string) => [...html.matchAll(/Proveedor ([ABC]) \(ficticio\)/g)].map((m) => m[1]);
+    const screen = renderRunScreen(s, { runId: "x", modeLine: "", trace: [] });
+    const report = renderReportHtml(s, { generatedAt: "", requirement: REQUIREMENT });
+    expect(order(screen)).toEqual(["B", "A", "C"]);
+    expect(order(report).slice(-3)).toEqual(["B", "A", "C"]);
+  });
+
+  it("la decisión humana registra quién aprobó y cuándo, y el informe lo muestra", async () => {
+    const { graph, thread, state } = setup();
+    await graph.invoke({}, thread);
+    await graph.invoke(new Command({ resume: { action: "approve", actor: "Revisora" } }), thread);
+    const s = await state();
+    const human = s.decisions.at(-1);
+    expect(human).toMatchObject({ origin: "human", actor: "Revisora" });
+    expect(Number.isNaN(Date.parse(human?.at ?? ""))).toBe(false);
+    const report = renderReportHtml(s, { generatedAt: "", requirement: REQUIREMENT });
+    expect(report).toContain(`Revisora · ${new Date(human?.at ?? "").toLocaleString("es-VE")}`);
   });
 });

@@ -67,7 +67,7 @@ export function renderRunScreen(s: RunState, meta: ScreenMeta): string {
   const pending = s.approval?.status === "pending";
   const actor = s.approval && s.approval.status !== "pending" ? s.approval.actor : "";
   // Not-comparable offers first: they are the reason the flow asks.
-  const inquiries = [...s.inquiries].sort((a, b) => b.questions.length - a.questions.length);
+  const inquiries = s.inquiries;
 
   const steps = stages(s, meta.trace)
     .map(

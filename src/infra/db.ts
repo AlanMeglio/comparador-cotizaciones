@@ -12,7 +12,8 @@ export function openDb(path: string): DatabaseSync {
     CREATE TABLE IF NOT EXISTS decisions (
       run_id TEXT NOT NULL REFERENCES runs(id), seq INTEGER NOT NULL, stage TEXT NOT NULL,
       subject TEXT NOT NULL, decision TEXT NOT NULL, reason TEXT NOT NULL,
-      origin TEXT NOT NULL CHECK (origin IN ('rule','ai','human')), rule_id TEXT, evidence TEXT NOT NULL,
+      origin TEXT NOT NULL CHECK (origin IN ('rule','ai','human')), rule_id TEXT, actor TEXT, at TEXT,
+      evidence TEXT NOT NULL,
       PRIMARY KEY (run_id, seq)
     );
     CREATE TABLE IF NOT EXISTS inquiries (
@@ -39,7 +40,7 @@ export function saveRun(db: DatabaseSync, run: RunRecord): void {
   try {
     db.prepare("INSERT OR REPLACE INTO runs VALUES (?, ?, ?, ?)").run(run.id, run.startedAt, run.mode, run.approval);
     db.prepare("DELETE FROM decisions WHERE run_id = ?").run(run.id);
-    const insDecision = db.prepare("INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    const insDecision = db.prepare("INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     run.decisions.forEach((d, i) => {
       insDecision.run(
         run.id,
@@ -50,6 +51,8 @@ export function saveRun(db: DatabaseSync, run: RunRecord): void {
         d.reason,
         d.origin,
         d.ruleId ?? null,
+        d.actor ?? null,
+        d.at ?? null,
         JSON.stringify(d.evidence),
       );
     });

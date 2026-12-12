@@ -60,6 +60,12 @@ ${body}
 
 export const ORIGIN_LABEL: Record<Decision["origin"], string> = { rule: "Regla", ai: "IA", human: "Persona" };
 
+/** Rule, who and when (human decisions) and the cited sources of a decision, as one line. */
+export function decisionMeta(d: Decision): string {
+  const who = d.actor ? `${d.actor}${d.at ? ` · ${new Date(d.at).toLocaleString("es-VE")}` : ""}` : undefined;
+  return [d.ruleId, who, ...d.evidence.map(sourceText)].filter(Boolean).join(" · ");
+}
+
 export function sourceText(r: SourceRef): string {
   return `${r.file}, línea ${r.line}: «${r.quote}»`;
 }
