@@ -171,12 +171,25 @@ describe("servidor web local", () => {
       expect((await fetch(`${base}/corrida`, { redirect: "manual" })).status).toBe(303);
     });
 
+    it("acepta el formulario propio tal como lo manda un navegador (Origin propio o null con Sec-Fetch-Site same-origin)", async () => {
+      const own = await post("/corrida", {}, { origin: `http://localhost:${port}`, "sec-fetch-site": "same-origin" });
+      expect(own.status).toBe(200);
+      const nullOrigin = await post("/corrida", {}, { origin: "null", "sec-fetch-site": "same-origin" });
+      expect(nullOrigin.status).toBe(200);
+      expect(await nullOrigin.text()).toContain("Detenido en aprobación humana");
+    });
+
+    it("rechaza Origin null cuando el navegador dice que viene de otro sitio", async () => {
+      expect((await post("/corrida", {}, { origin: "null", "sec-fetch-site": "cross-site" })).status).toBe(403);
+      expect((await post("/corrida", {}, { origin: "null" })).status).toBe(403);
+    });
+
     it("manda cabeceras de seguridad: sin scripts, sin iframes, sin referrer", async () => {
       const res = await fetch(base);
       expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
       expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
       expect(res.headers.get("x-content-type-options")).toBe("nosniff");
-      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(res.headers.get("referrer-policy")).toBe("same-origin");
     });
 
     it("un formulario demasiado grande se corta con 413", async () => {

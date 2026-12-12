@@ -79,7 +79,7 @@ Cada decisión queda en el registro con su origen (**Regla**, **IA** o **Persona
 - La API key pegada en la pantalla vive solo en la memoria del proceso. No se escribe en `out/`, no aparece en ninguna respuesta HTML ni en los logs. Los tests lo verifican sobre el HTML, `informe.*`, `trace.json` y `runs.sqlite`.
 - Cada clave se envía **solo** al proveedor al que pertenece. Si el formato no alcanza para saberlo, no se prueba en varios proveedores: se pide elegirlo.
 - Los errores de los proveedores se guardan solo como código HTTP. El texto se descarta, porque algunos proveedores repiten parte de la clave.
-- El servidor escucha solo en `127.0.0.1` y rechaza pedidos con otro `Host` (DNS rebinding) y formularios de otro sitio (`Origin` y `Sec-Fetch-Site`, CSRF). Las páginas no tienen JavaScript; la CSP es `default-src 'none'` y prohíbe iframes. Envía `nosniff` y `no-referrer`, y los formularios están limitados a 10 KB.
+- El servidor escucha solo en `127.0.0.1` y rechaza pedidos con otro `Host` (DNS rebinding) y formularios de otro sitio (CSRF: primero `Sec-Fetch-Site`, después `Origin`). Las páginas no tienen JavaScript; la CSP es `default-src 'none'` y prohíbe iframes. Envía `nosniff` y `Referrer-Policy: same-origin`, y los formularios están limitados a 10 KB.
 - Prompt injection: el documento va entre delimitadores y marcado como dato. El modelo no tiene herramientas para actuar. Su respuesta solo puede tener la forma del schema y cada cita se contrasta con el texto real.
 - Todo texto de proveedor se escapa al generar HTML.
 - La aprobación es un paso del grafo. No hay ruta de envío.

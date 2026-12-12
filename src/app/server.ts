@@ -185,7 +185,7 @@ function send(res: ServerResponse, status: number, html: string): void {
       "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer",
+    "referrer-policy": "same-origin",
     "x-frame-options": "DENY",
   });
   res.end(html);
@@ -216,13 +216,17 @@ function isLocalHost(host: string | undefined): boolean {
 
 /** Browsers send Origin on form posts; it must be this same server. A missing Origin (curl, tests) is allowed. */
 function isSameOrigin(req: IncomingMessage): boolean {
-  if (req.headers["sec-fetch-site"] === "cross-site") return false;
+  // Browsers send Sec-Fetch-Site: trust it first. Some send Origin: null on their own forms
+  // (privacy settings, referrer policy), so Origin alone cannot decide for them.
+  const site = req.headers["sec-fetch-site"];
+  if (site) return site === "same-origin" || site === "none";
   const origin = req.headers.origin;
+  // No browser headers at all: a local tool (curl, tests). The Host check and the approval token still apply.
   if (!origin) return true;
   try {
     return new URL(origin).host === req.headers.host;
   } catch {
-    return false;
+    return false; // "null" without Sec-Fetch-Site: cannot be told apart from a sandboxed foreign page
   }
 }
 
