@@ -32,3 +32,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Result<Config, string> {
   const prices = input > 0 && output > 0 ? { inputPerMTok: input, outputPerMTok: output } : null;
   return ok({ provider, apiKey, model, baseUrl: env.LLM_BASE_URL?.trim() || undefined, prices });
 }
+
+/** Anthropic keys start with "sk-ant-"; any other key goes to an OpenAI-compatible API. */
+export function providerForKey(key: string): "openai" | "anthropic" {
+  return key.startsWith("sk-ant-") ? "anthropic" : "openai";
+}

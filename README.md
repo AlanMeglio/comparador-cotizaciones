@@ -11,14 +11,12 @@ Requiere Node 22.13 o superior.
 ```bash
 npm install
 npm start           # abre http://localhost:3000 en el navegador
-npm test            # 21 tests
+npm test            # 22 tests
 ```
 
-En la pantalla inicial se elige el proveedor:
+En la pantalla inicial, **Correr el flujo** funciona sin configurar nada: usa el modo de prueba, con respuestas grabadas, sin llamadas a ninguna API y con costo USD 0.
 
-- **Sin clave (modo mock)**: respuestas grabadas, sin llamadas a ninguna API y con costo USD 0. Es lo que hay que usar para verlo funcionar en un minuto.
-- **OpenAI o compatible**: OpenAI, Azure OpenAI, OpenRouter, Ollama o cualquier API compatible con Chat Completions. Se pega la API key, el modelo y, si hace falta, la URL base.
-- **Anthropic**: la API Messages.
+Para probarlo con un modelo real, se abre **Usar un modelo real con su API key (opcional)** y se pegan la clave y el modelo. El proveedor se deduce de la clave: las de Anthropic (`sk-ant-…`) van a la API Messages de Anthropic, y cualquier otra a una API compatible con Chat Completions de OpenAI. Con la URL base sirve también para Azure OpenAI, OpenRouter u Ollama.
 
 La clave se usa solo en ese proceso local: no se guarda en disco, no se registra y no vuelve a mostrarse. El servidor escucha solo en `127.0.0.1`. También se puede dejar en `.env` (ver `.env.example`), que está en `.gitignore`.
 
@@ -26,7 +24,7 @@ El flujo corre, se detiene en la aprobación y desde la misma pantalla se aprueb
 
 | Ruta | Qué es |
 |---|---|
-| `/` | Pantalla inicial: proveedor, clave y modelo |
+| `/` | Pantalla inicial: correr el flujo, con API key opcional |
 | `/corrida` | Etapas del flujo, aprobación y borradores |
 | `/informe.html` | Informe: comparación, registro de decisiones y borradores |
 

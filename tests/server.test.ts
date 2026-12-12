@@ -35,14 +35,16 @@ describe("servidor web local", () => {
   const post = (path: string, form: Record<string, string>) =>
     fetch(`${base}${path}`, { method: "POST", body: new URLSearchParams(form), redirect: "follow" });
 
-  it("la pantalla inicial pide modelo y clave", async () => {
+  it("la pantalla inicial corre sin clave y la API key es opcional", async () => {
     const html = await (await fetch(base)).text();
-    expect(html).toContain("Elija el proveedor y corra el flujo");
-    expect(html).toContain('type="password" name="apiKey"');
+    expect(html).toContain("Correr el flujo");
+    expect(html).toContain("Sin API key corre en modo de prueba");
+    expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>Usar un modelo real con su API key/);
+    expect(html).not.toMatch(/name="apiKey"[^>]*required/);
   });
 
-  it("modo mock: corre, se detiene y se aprueba desde la pantalla sin enviar nada", async () => {
-    const paused = await (await post("/corrida", { provider: "mock" })).text();
+  it("sin clave: corre en modo mock, se detiene y se aprueba desde la pantalla sin enviar nada", async () => {
+    const paused = await (await post("/corrida", {})).text();
     expect(paused).toContain("Detenido en aprobación humana");
     expect(paused).toContain("Modo mock: sin llamadas a la API");
     const done = await (await post("/aprobacion", { action: "approve", actor: "Revisora" })).text();
@@ -52,19 +54,26 @@ describe("servidor web local", () => {
     expect(report).toContain("APROBADO · NO ENVIADO");
   });
 
-  it("con clave real: la clave del formulario se usa pero nunca vuelve en la respuesta", async () => {
+  it("con clave: la usa contra una API compatible con OpenAI y nunca la devuelve en la respuesta", async () => {
     const secret = "sk-test-SECRET-123";
-    const html = await (
-      await post("/corrida", { provider: "openai", apiKey: secret, model: "test-model", baseUrl: fake.baseUrl })
-    ).text();
+    const html = await (await post("/corrida", { apiKey: secret, model: "test-model", baseUrl: fake.baseUrl })).text();
     expect(fake.calls[0]?.headers.authorization).toBe(`Bearer ${secret}`);
     expect(html).toContain("openai · test-model");
     expect(html).not.toContain(secret);
   });
 
-  it("sin clave para un proveedor real, vuelve a la pantalla inicial con el error", async () => {
-    const res = await post("/corrida", { provider: "anthropic", model: "x" });
+  it("una clave sk-ant- va a la API de Anthropic sin elegir proveedor", async () => {
+    const html = await (
+      await post("/corrida", { apiKey: "sk-ant-test", model: "test-model", baseUrl: fake.baseUrl })
+    ).text();
+    expect(fake.calls[0]?.path).toBe("/messages");
+    expect(html).toContain("anthropic · test-model");
+  });
+
+  it("una clave sin modelo vuelve a la pantalla inicial con el error", async () => {
+    const res = await post("/corrida", { apiKey: "sk-test" });
     expect(res.status).toBe(400);
-    expect(await res.text()).toContain("necesita LLM_API_KEY");
+    expect(await res.text()).toContain("Indique el modelo que corresponde a su clave.");
+    expect(fake.calls).toHaveLength(0);
   });
 });
