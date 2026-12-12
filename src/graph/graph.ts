@@ -45,6 +45,14 @@ export type Deps = {
   requirement: PowerRequirement;
   rates: FxRate[];
   trace: Trace;
+  /** Optional live progress for a screen; it never changes the result. */
+  progress?: ExtractProgress;
+};
+
+/** What the progress screen shows while quotes are with the model. */
+export type ExtractProgress = {
+  extracting(docIds: string[], duplicates: Duplicate[]): void;
+  answered(docId: string, ok: boolean): void;
 };
 
 export function buildGraph(deps: Deps) {
@@ -79,7 +87,17 @@ export function buildGraph(deps: Deps) {
         const docUsage: DocUsage[] = [];
         const docs = s.docs.filter((d) => !dupIds.has(d.id));
         // All quotes go to the model at once; results are then handled in document order, so the output is stable.
-        const results = await Promise.all(docs.map((doc) => deps.extractor.extract(doc)));
+        deps.progress?.extracting(
+          docs.map((d) => d.id),
+          s.duplicates,
+        );
+        const results = await Promise.all(
+          docs.map(async (doc) => {
+            const res = await deps.extractor.extract(doc);
+            deps.progress?.answered(doc.id, res.ok);
+            return res;
+          }),
+        );
         for (const [i, doc] of docs.entries()) {
           const res = results[i];
           if (!res) continue;

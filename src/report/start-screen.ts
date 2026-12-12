@@ -10,9 +10,11 @@ export type StartDefaults = {
   keyNotice?: Notice;
   /** About the setup (.env): shown at the top. */
   pageNotice?: Notice;
-  /** A run already exists in this server session. */
-  hasRun?: boolean;
+  /** Runs of this server session, newest first. Each one has its own address. */
+  recent?: RecentRun[];
 };
+
+export type RecentRun = { id: string; when: string; model: string; status: string };
 
 const PROVIDER_NAMES = PROVIDER_LIST.map((p) => p.label).join(", ");
 
@@ -39,25 +41,43 @@ function notice(n: Notice | undefined, margin: string): string {
     : "";
 }
 
+function recentList(runs: RecentRun[]): string {
+  if (!runs.length) return "";
+  const rows = runs
+    .map(
+      (
+        r,
+      ) => `<li style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;padding:12px 0;border-top:1px solid #d5d8d5;font-size:14px">
+  <a href="/corrida/${esc(r.id)}" style="font-weight:600">Corrida del ${esc(r.when)}</a>
+  <span class="muted" style="font-size:13px">${esc(r.model)} · ${esc(r.status)}</span>
+</li>`,
+    )
+    .join("");
+  return `<section style="margin-top:48px">
+  <h2 style="margin:0 0 12px;font-size:16px">Corridas recientes</h2>
+  <ul style="list-style:none;margin:0;padding:0;border-bottom:1px solid #d5d8d5">${rows}</ul>
+</section>`;
+}
+
 export function renderStartScreen(d: StartDefaults): string {
   const noKeyText = d.envModel
     ? `Usa el modelo configurado en .env: ${esc(d.envModel)}.`
     : "Corre con respuestas grabadas del modelo. No llama a ninguna API: sirve para ver el flujo completo y las reglas.";
 
-  const body = `<header style="padding:16px 40px;border-bottom:1px solid #d5d8d5;font-size:13px;display:flex;justify-content:space-between;gap:12px"><strong>Procura · Comparador de cotizaciones</strong>${d.hasRun ? `<a href="/corrida">Ver la corrida actual</a>` : ""}</header>
+  const body = `<header style="padding:16px 40px;border-bottom:1px solid #d5d8d5;font-size:13px;display:flex;justify-content:space-between;gap:12px"><strong>Procura · Comparador de cotizaciones</strong></header>
 <main style="max-width:960px;margin:0 auto;padding:56px 24px 72px">
   <p class="muted" style="margin:0 0 8px;font-size:13px">Caso ficticio: generador de al menos 1.200 kW COP · 4 cotizaciones</p>
   <h1>Compare las cotizaciones y revise las consultas</h1>
   <p style="margin:0 0 36px;font-size:15px;line-height:1.7;color:#2e3736;max-width:680px">El flujo extrae los datos con su fuente, aplica las reglas y se detiene para que usted apruebe las consultas a los proveedores. Nada se envía.</p>
   ${notice(d.pageNotice, "0 0 32px")}
   <div style="display:flex;flex-wrap:wrap;gap:24px;align-items:stretch">
-    <form method="post" action="/corrida" style="${card}">
+    <form method="post" action="/" style="${card}">
       <h2 style="margin:0 0 10px;font-size:20px">Sin clave de API</h2>
       <p style="margin:0 0 20px;font-size:14px;line-height:1.7;color:#2e3736">${noKeyText}</p>
       <div style="flex:1">${facts("Menos de un segundo", d.envModel ? "Según el modelo" : "USD 0")}</div>
       <button class="btn" style="${button}">Correr sin clave</button>
     </form>
-    <form method="post" action="/corrida" style="${card}">
+    <form method="post" action="/" style="${card}">
       <h2 style="margin:0 0 10px;font-size:20px">Con su clave de API</h2>
       <p style="margin:0 0 20px;font-size:14px;line-height:1.7;color:#2e3736">Prueba la extracción con un modelo real. Sirve una clave de ${esc(PROVIDER_NAMES)}.</p>
       ${facts("Unos segundos", "Centavos de dólar")}
@@ -75,6 +95,7 @@ export function renderStartScreen(d: StartDefaults): string {
       <button class="btn" style="${button}">Correr con mi clave</button>
     </form>
   </div>
+  ${recentList(d.recent ?? [])}
 </main>`;
   return page("Procura · comparador de cotizaciones", body);
 }

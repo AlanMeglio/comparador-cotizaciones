@@ -24,14 +24,14 @@ async function main(): Promise<number> {
   const actor = args.find((a) => a.startsWith("--actor="))?.slice("--actor=".length) ?? "operador";
 
   const session = await startRun(config.value, paths);
-  await write(session, paths.outDir);
+  const dir = await write(session, paths.outDir);
   const cost = sessionCost(session);
   console.log(`Corrida ${session.id} · Modelo: ${cost.modelLabel}`);
   console.log(
     `Costo: ${usdText(cost.total.usd)} · ${tokensText(cost.total.inputTokens)} tokens de entrada, ${tokensText(cost.total.outputTokens)} de salida`,
   );
   for (const d of session.state.decisions) console.log(`  [${ORIGIN_LABEL[d.origin]}] ${d.subject}: ${d.decision}`);
-  console.log(`\nDetenido en aprobación humana. Pantalla: ${join(paths.outDir, "index.html")}`);
+  console.log(`\nDetenido en aprobación humana. Pantalla: ${join(dir, "index.html")}`);
 
   const answer = await askApproval(args, actor, session);
   if (!answer) {
@@ -41,14 +41,16 @@ async function main(): Promise<number> {
   await session.resume(answer);
   await write(session, paths.outDir);
   const verb = answer.action === "approve" ? "Aprobado" : "Rechazado";
-  console.log(`${verb} por ${answer.actor}. Nada se envió. Informe: ${join(paths.outDir, "informe.html")}`);
+  console.log(`${verb} por ${answer.actor}. Nada se envió. Informe: ${join(dir, "informe.html")}`);
   return 0;
 }
 
-async function write(s: RunSession, outDir: string): Promise<void> {
-  await saveOutputs(s, outDir);
+/** Saves the run in out/<run id>/ and returns that folder. */
+async function write(s: RunSession, outDir: string): Promise<string> {
+  const dir = await saveOutputs(s, outDir);
   const screen = renderRunScreen(s.state, { runId: s.id, cost: sessionCost(s), trace: s.trace.steps });
-  await writeFile(join(outDir, "index.html"), screen);
+  await writeFile(join(dir, "index.html"), screen);
+  return dir;
 }
 
 async function askApproval(args: string[], actor: string, s: RunSession): Promise<ApprovalAnswer | null> {

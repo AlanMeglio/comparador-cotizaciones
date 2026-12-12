@@ -19,15 +19,37 @@ export type ScreenMeta = {
 };
 
 /** "2026-12-12T22-52-39-474-04f2" (UTC) → local date and time, for people. */
-function runDate(runId: string): string {
+export function runDate(runId: string): string {
   const m = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/.exec(runId);
   if (!m) return runId;
   const date = new Date(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`);
-  return date.toLocaleString("es-VE", { dateStyle: "short", timeStyle: "short" });
+  return date.toLocaleString("es-VE", { dateStyle: "short", timeStyle: "medium" });
 }
 
-type Stage = { name: string; detail: string; waiting?: boolean };
+export type Stage = { name: string; detail: string; state: "done" | "current" | "pending" };
 
+/** The left column of the run and progress screens: one dot per stage, the current one ringed in orange. */
+export function stageList(list: Stage[]): string {
+  const dot = {
+    done: "background:#4c5252",
+    current: "background:#f4f5f3;box-shadow:0 0 0 3px #ff6b00",
+    pending: "background:#f4f5f3;box-shadow:inset 0 0 0 2px #c9ceca",
+  };
+  const items = list
+    .map(
+      (
+        st,
+      ) => `<li style="display:grid;grid-template-columns:22px 1fr;gap:14px;padding-bottom:20px"${st.state === "current" ? ' aria-current="step"' : ""}>
+  <span style="width:12px;height:12px;margin-top:4px;border-radius:50%;${dot[st.state]}"></span>
+  <div><p style="margin:0;font-size:14px;font-weight:${st.state === "current" ? "700;color:#9a4300" : st.state === "pending" ? "500;color:#6b7171" : "600"}">${esc(st.name)}</p>
+  <p class="muted" style="margin:2px 0 0;font-size:12px;line-height:1.5">${esc(st.detail)}</p></div>
+</li>`,
+    )
+    .join("");
+  return `<ol style="list-style:none;margin:0;padding:0">${items}</ol>`;
+}
+
+/** The stages of a finished extraction (stopped at approval or decided). */
 function stages(s: RunState, trace: TraceStep[]): Stage[] {
   const ms = (node: string) => {
     const t = trace.find((x) => x.node === node);
@@ -39,24 +61,35 @@ function stages(s: RunState, trace: TraceStep[]): Stage[] {
   const nothingToApprove = s.quotes.length === 0;
   const pending = s.approval?.status === "pending" && !nothingToApprove;
   return [
-    { name: "Ingesta", detail: `${s.docs.length} documentos leídos${ms("ingest")}` },
+    { name: "Ingesta", detail: `${s.docs.length} documentos leídos${ms("ingest")}`, state: "done" },
     {
       name: "Duplicados",
       detail: s.duplicates.length
         ? s.duplicates.map((d) => `${d.duplicate} es copia de ${d.of}`).join("; ")
         : "Ninguno",
+      state: "done",
     },
-    { name: "Extracción", detail: `${s.quotes.length} de ${extracted}, cada dato con su línea${ms("extract")}` },
+    {
+      name: "Extracción",
+      detail: `${s.quotes.length} de ${extracted}, cada dato con su línea${ms("extract")}`,
+      state: "done",
+    },
     {
       name: "Validación",
       detail: s.needsReview.length ? `${s.needsReview.length} a revisión humana` : "Citas y formato sin errores",
+      state: "done",
     },
-    { name: "Normalización", detail: fx.length ? `${fx.join(", ")} con el cambio del caso` : "Todo en USD" },
+    {
+      name: "Normalización",
+      detail: fx.length ? `${fx.join(", ")} con el cambio del caso` : "Todo en USD",
+      state: "done",
+    },
     {
       name: "Reglas de comparación",
       detail: notComparable.length ? `${notComparable.join(", ")} no comparable` : "Todas comparables",
+      state: "done",
     },
-    { name: "Borradores", detail: `${s.inquiries.length} consultas, ninguna enviada` },
+    { name: "Borradores", detail: `${s.inquiries.length} consultas, ninguna enviada`, state: "done" },
     {
       name: "Aprobación humana",
       detail: nothingToApprove
@@ -66,7 +99,7 @@ function stages(s: RunState, trace: TraceStep[]): Stage[] {
           : s.approval?.status === "approved"
             ? "Aprobado"
             : "Rechazado",
-      waiting: pending,
+      state: pending ? "current" : "done",
     },
   ];
 }
@@ -78,15 +111,7 @@ export function renderRunScreen(s: RunState, meta: ScreenMeta): string {
   // Every quote failed (bad key, no credit...): there is nothing to compare or approve.
   const failed = s.quotes.length === 0 && s.needsReview.length > 0;
 
-  const steps = stages(s, meta.trace)
-    .map(
-      (st) => `<li style="display:grid;grid-template-columns:22px 1fr;gap:14px;padding-bottom:20px">
-  <span style="width:12px;height:12px;margin-top:4px;border-radius:50%;${st.waiting ? "background:#f4f5f3;box-shadow:0 0 0 3px #ff6b00" : "background:#4c5252"}"></span>
-  <div><p style="margin:0;font-size:14px;font-weight:${st.waiting ? "700;color:#9a4300" : "600"}">${esc(st.name)}</p>
-  <p class="muted" style="margin:2px 0 0;font-size:12px;line-height:1.5">${esc(st.detail)}</p></div>
-</li>`,
-    )
-    .join("");
+  const steps = stageList(stages(s, meta.trace));
 
   const cards = inquiries
     .map(
@@ -110,7 +135,7 @@ export function renderRunScreen(s: RunState, meta: ScreenMeta): string {
 
   const retry = meta.interactive
     ? `<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:16px">
-  <form method="post" action="/corrida" style="margin:0"><button class="btn" style="border:0;cursor:pointer;font-family:inherit">Correr sin clave</button></form>
+  <form method="post" action="/" style="margin:0"><button class="btn" style="border:0;cursor:pointer;font-family:inherit">Correr sin clave</button></form>
   <a href="/" style="font-weight:600;font-size:14px">Probar con otra clave</a>
 </div>`
     : "";
@@ -139,7 +164,7 @@ export function renderRunScreen(s: RunState, meta: ScreenMeta): string {
 
   const approvalForm =
     meta.interactive && pending && !failed
-      ? `<form method="post" action="/aprobacion" style="margin:0 0 32px;padding-bottom:28px;border-bottom:1px solid #d5d8d5;display:flex;flex-wrap:wrap;gap:12px;align-items:end">
+      ? `<form method="post" action="/corrida/${esc(meta.runId)}" style="margin:0 0 32px;padding-bottom:28px;border-bottom:1px solid #d5d8d5;display:flex;flex-wrap:wrap;gap:12px;align-items:end">
   <!-- approval_token: random value created for this run so only this screen can approve. It is not the API key, which never reaches the browser. -->
   <input type="hidden" name="approval_token" value="${esc(meta.approvalToken ?? "")}">
   ${meta.approvalNotice ? `<p role="alert" style="flex-basis:100%;margin:0;border-left:3px solid #9a4300;padding:4px 0 4px 14px;font-size:14px;color:#9a4300">${esc(meta.approvalNotice)}</p>` : ""}
@@ -151,27 +176,52 @@ export function renderRunScreen(s: RunState, meta: ScreenMeta): string {
 </form>`
       : "";
 
-  const body = `<header style="padding:16px 40px;border-bottom:1px solid #d5d8d5;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;font-size:13px">
-  <strong>Procura · Corrida del ${esc(runDate(meta.runId))}</strong>
-  <span class="muted">Modelo: ${esc(meta.cost.modelLabel)}${meta.interactive ? ` · <a href="/">Nueva corrida</a>` : ""}</span>
+  const costBlock = `<p class="muted" style="margin:0 0 8px;font-size:12px;font-weight:600">Costo de esta corrida</p>
+      <p style="margin:0 0 4px;font-size:20px;font-weight:700">${esc(usdText(meta.cost.total.usd))}</p>
+      <p class="muted" style="margin:0;font-size:12px;line-height:1.6">${meta.cost.lines.length ? `${esc(tokensText(meta.cost.total.inputTokens))} tokens de entrada · ${esc(tokensText(meta.cost.total.outputTokens))} de salida` : esc(meta.cost.priceNote)}</p>`;
+
+  const main = `${lead}
+    ${review}
+    ${approvalForm}
+    ${failed ? "" : cards}
+    ${failed ? "" : `<a href="${meta.interactive ? `/informe/${esc(meta.runId)}` : "informe.html"}" style="font-weight:600;font-size:14px">Ver el informe completo</a>`}`;
+
+  return page(
+    "Procura · flujo de comparación",
+    runFrame({
+      runId: meta.runId,
+      modelLabel: meta.cost.modelLabel,
+      interactive: meta.interactive,
+      stages: steps,
+      aside: costBlock,
+      main,
+    }),
+  );
+}
+
+/** Header plus two columns (stages on the left, content on the right), shared by the run and progress screens. */
+export function runFrame(f: {
+  runId: string;
+  modelLabel: string;
+  interactive?: boolean;
+  stages: string;
+  aside: string;
+  main: string;
+}): string {
+  return `<header style="padding:16px 40px;border-bottom:1px solid #d5d8d5;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;font-size:13px">
+  <strong>Procura · Corrida del ${esc(runDate(f.runId))}</strong>
+  <span class="muted">Modelo: ${esc(f.modelLabel)}${f.interactive ? ` · <a href="/">Nueva corrida</a>` : ""}</span>
 </header>
 <div style="max-width:1280px;margin:0 auto;padding:40px;display:flex;flex-wrap:wrap;gap:48px">
   <nav aria-label="Etapas del flujo" style="flex:1 1 260px;min-width:0">
     <p class="muted" style="margin:0 0 18px;font-size:12px;font-weight:600">Etapas</p>
-    <ol style="list-style:none;margin:0;padding:0">${steps}</ol>
+    ${f.stages}
     <div style="margin-top:12px;padding-top:20px;border-top:1px solid #d5d8d5">
-      <p class="muted" style="margin:0 0 8px;font-size:12px;font-weight:600">Costo de esta corrida</p>
-      <p style="margin:0 0 4px;font-size:20px;font-weight:700">${esc(usdText(meta.cost.total.usd))}</p>
-      <p class="muted" style="margin:0;font-size:12px;line-height:1.6">${meta.cost.lines.length ? `${esc(tokensText(meta.cost.total.inputTokens))} tokens de entrada · ${esc(tokensText(meta.cost.total.outputTokens))} de salida` : esc(meta.cost.priceNote)}</p>
+      ${f.aside}
     </div>
   </nav>
   <main style="flex:999 1 600px;min-width:0">
-    ${lead}
-    ${review}
-    ${approvalForm}
-    ${failed ? "" : cards}
-    ${failed ? "" : `<a href="${meta.interactive ? "/informe.html" : "informe.html"}" style="font-weight:600;font-size:14px">Ver el informe completo</a>`}
+    ${f.main}
   </main>
 </div>`;
-  return page("Procura · flujo de comparación", body);
 }

@@ -1,20 +1,25 @@
 // Local web server: start screen (optional API key), run screen with approval, and the report.
-// Listens on 127.0.0.1 only. The key lives in memory for the current run and is never written or logged.
+// Listens on 127.0.0.1 only. Each run has its own address (/corrida/<id>, /informe/<id>) and approval token.
+// The key lives in memory for its run and is never written or logged.
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { join } from "node:path";
 import { z } from "zod";
 import { REQUIREMENT } from "../case.js";
 import { resolveKey } from "../extraction/providers/check.js";
 import { PROVIDERS, type ProviderId } from "../extraction/providers/registry.js";
+import type { ExtractProgress } from "../graph/graph.js";
+import { openDb, readReport } from "../infra/db.js";
 import { isLive, liveConfig, loadConfig } from "../infra/env.js";
 import { renderErrorPage } from "../report/error-page.js";
 import { keyCheckNotice, type Notice } from "../report/messages.js";
-import { renderProgressPage } from "../report/progress-page.js";
+import { type DocProgress, renderProgressPage } from "../report/progress-page.js";
 import { renderReportHtml } from "../report/report.js";
-import { renderRunScreen } from "../report/run-screen.js";
-import { renderStartScreen } from "../report/start-screen.js";
+import { renderRunScreen, runDate } from "../report/run-screen.js";
+import { type RecentRun, renderStartScreen } from "../report/start-screen.js";
 import { modelLabel } from "./cost.js";
-import { type AppPaths, type RunSession, saveOutputs, sessionCost, startRun } from "./run.js";
+import { type AppPaths, newRunId, RUN_ID, type RunSession, saveOutputs, sessionCost, startRun } from "./run.js";
 
 const MAX_BODY_BYTES = 10_000;
 
@@ -28,9 +33,41 @@ class BodyTooLarge extends Error {}
 
 const ApprovalForm = z.object({
   action: z.enum(["approve", "reject"]),
-  actor: z.string().trim().min(1).max(60),
+  actor: z.string().max(200).default(""),
   approval_token: z.string().max(64),
 });
+
+/** Letters (any language), digits, spaces, dots, apostrophes and hyphens: enough for a name, nothing to inject. */
+const ActorName = z
+  .string()
+  .trim()
+  .min(1, "Escriba su nombre para registrar la decisión.")
+  .max(60, "El nombre puede tener hasta 60 caracteres.")
+  .regex(
+    /^[\p{L}\p{M}\d .'’-]+$/u,
+    "El nombre tiene caracteres no permitidos. Use letras, números, espacios, puntos, apóstrofos o guiones.",
+  );
+
+/** Runs that may call a model at the same time: caps the spend if the button is pressed many times. */
+const MAX_ACTIVE_RUNS = 3;
+/** Runs kept in memory. Older ones are still readable: their report is in SQLite. */
+const MAX_KEPT_RUNS = 30;
+
+type RunEntry = {
+  id: string;
+  label: string;
+  mock: boolean;
+  startedAt: number;
+  status: "running" | "ready" | "failed";
+  session: RunSession | null;
+  /** Secret rendered in this run's approval form: approving needs the page of this very run. */
+  token: string;
+  /** An approval of this run is being recorded. */
+  deciding: boolean;
+  /** Live extraction progress, for the progress screen. */
+  docs: DocProgress[] | null;
+  duplicates: { duplicate: string; of: string }[];
+};
 
 export type AppOptions = {
   /** Tests only: send every provider call to this URL (a local fake API). */
@@ -38,44 +75,38 @@ export type AppOptions = {
 };
 
 export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppOptions = {}): Server {
-  let session: RunSession | null = null;
-  // One run or approval at a time: a second request waits for nothing and gets a clear 409.
-  let busy = false;
-  // Per-run secret rendered in the approval form: a request that did not load the page cannot approve.
-  let approvalToken = "";
-  // A run in progress (shown as a self-refreshing page) and whether the last one crashed.
-  let running: { label: string; startedAt: number } | null = null;
-  let runFailed = false;
+  // Every run has its own id, address, approval token and files: two people (or tabs) never overwrite each other.
+  const runs = new Map<string, RunEntry>();
 
   const envConfig = loadConfig(env);
   const envModel =
     envConfig.ok && isLive(envConfig.value) ? `${envConfig.value.provider.label} · ${envConfig.value.model}` : null;
 
   const start = (notices: { keyNotice?: Notice; pageNotice?: Notice } = {}) =>
-    renderStartScreen({ envModel, ...notices, hasRun: session !== null });
+    renderStartScreen({ envModel, ...notices, recent: recentRuns() });
 
-  const runScreen = (s: RunSession, approvalNotice?: string) =>
+  function recentRuns(): RecentRun[] {
+    return [...runs.values()]
+      .reverse()
+      .slice(0, 8)
+      .map((r) => ({ id: r.id, when: runDate(r.id), model: r.label, status: statusText(r) }));
+  }
+
+  const runScreen = (r: RunEntry, s: RunSession, approvalNotice?: string) =>
     renderRunScreen(s.state, {
-      runId: s.id,
+      runId: r.id,
       cost: sessionCost(s),
       trace: s.trace.steps,
       interactive: true,
-      approvalToken,
+      approvalToken: r.token,
       approvalNotice,
     });
 
-  const busyPage = () =>
-    renderErrorPage("Hay una corrida en curso", "Espere a que termine y vuelva a intentarlo. Nada se perdió.");
-
-  async function exclusive(res: ServerResponse, work: () => Promise<void>): Promise<void> {
-    if (busy) return send(res, 409, busyPage());
-    busy = true;
-    try {
-      await work();
-    } finally {
-      busy = false;
-    }
-  }
+  const notFound = () =>
+    renderErrorPage(
+      "Esta página no existe",
+      "Puede que la corrida sea de antes de reiniciar el servidor sin informe guardado. Vuelva al inicio para correr el flujo.",
+    );
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     // DNS rebinding: only answer requests addressed to this machine by name or loopback IP.
@@ -89,55 +120,62 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
     const route = `${req.method} ${url.pathname}`;
 
     if (route === "GET /") return send(res, 200, start());
-    if (route === "GET /corrida") {
-      if (running) {
-        const seconds = Math.round((Date.now() - running.startedAt) / 1000);
-        return send(res, 200, renderProgressPage(running.label, seconds));
-      }
-      if (runFailed) {
-        return send(
-          res,
-          500,
-          renderErrorPage(
-            "La corrida se interrumpió",
-            "El detalle quedó en la terminal donde corre el sistema. Vuelva al inicio y pruebe de nuevo.",
-          ),
-        );
-      }
-      return session ? send(res, 200, runScreen(session)) : redirect(res, "/");
-    }
-    if (route === "GET /informe.html") {
-      if (!session) return redirect(res, "/");
-      const meta = {
-        generatedAt: new Date().toLocaleString("es-VE"),
-        requirement: REQUIREMENT,
-        cost: sessionCost(session),
-      };
-      return send(res, 200, renderReportHtml(session.state, meta));
-    }
+    // The start forms post to "/" so that a refused key leaves the address at the start screen.
+    if (route === "POST /") return startFromForm(req, res);
 
-    if (route === "POST /corrida") {
-      if (busy) return send(res, 409, busyPage());
-      busy = true;
-      let launched = false;
-      try {
-        launched = await startFromForm(req, res);
-      } finally {
-        // Errors before launch (bad key, bad form) free the server at once; a launched run frees it when done.
-        if (!launched) busy = false;
-      }
-      return;
-    }
-    if (route === "POST /aprobacion") return exclusive(res, () => approveFromForm(req, res));
+    const [, kind, id] = /^\/(corrida|informe)\/([^/]+)$/.exec(url.pathname) ?? [];
+    if (!kind || !id || !RUN_ID.test(id)) return send(res, 404, notFound());
+    const entry = runs.get(id);
 
-    send(res, 404, renderErrorPage("Esta página no existe", "Vuelva al inicio para correr el flujo."));
+    if (route === `GET /corrida/${id}`) {
+      if (!entry) return storedReport(id) ? redirect(res, `/informe/${id}`) : send(res, 404, notFound());
+      return showRun(res, entry);
+    }
+    if (route === `POST /corrida/${id}`) {
+      if (!entry) return send(res, 404, notFound());
+      return approveFromForm(req, res, entry);
+    }
+    if (route === `GET /informe/${id}`) {
+      if (entry?.session) return send(res, 200, renderReportHtml(entry.session.state, reportMeta(entry.session)));
+      const stored = storedReport(id);
+      return stored ? send(res, 200, stored) : send(res, 404, notFound());
+    }
+    send(res, 404, notFound());
   }
 
-  /** Checks the form and the key, then starts the run in the background. True when a run was launched. */
-  async function startFromForm(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  function showRun(res: ServerResponse, r: RunEntry) {
+    if (r.status === "running") {
+      return send(
+        res,
+        200,
+        renderProgressPage({
+          runId: r.id,
+          modelLabel: r.label,
+          elapsedSeconds: Math.round((Date.now() - r.startedAt) / 1000),
+          mock: r.mock,
+          docs: r.docs,
+          duplicates: r.duplicates,
+        }),
+      );
+    }
+    if (r.status === "failed" || !r.session) {
+      return send(
+        res,
+        500,
+        renderErrorPage(
+          "La corrida se interrumpió",
+          "El detalle quedó en la terminal donde corre el sistema. Vuelva al inicio y pruebe de nuevo.",
+        ),
+      );
+    }
+    send(res, 200, runScreen(r, r.session));
+  }
+
+  /** Checks the form and the key, then starts the run in the background and sends the browser to its address. */
+  async function startFromForm(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const form = RunForm.safeParse(await readForm(req));
     if (!form.success) {
-      send(
+      return send(
         res,
         400,
         start({
@@ -146,7 +184,16 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
             : { title: "No se pudo leer el formulario", detail: "Recargue la página y vuelva a intentarlo." },
         }),
       );
-      return false;
+    }
+    if ([...runs.values()].filter((r) => r.status === "running").length >= MAX_ACTIVE_RUNS) {
+      return send(
+        res,
+        409,
+        renderErrorPage(
+          `Hay ${MAX_ACTIVE_RUNS} corridas en curso`,
+          "Espere a que alguna termine y vuelva a intentarlo. Es un límite para cuidar el costo.",
+        ),
+      );
     }
     const key = form.data.apiKey.trim();
     let config = envConfig.ok ? envConfig.value : ({ provider: "mock" } as const);
@@ -154,69 +201,100 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
       // The key alone decides the provider; it is checked before running so a bad key fails here, clearly.
       const chosen = form.data.provider ? PROVIDERS[form.data.provider] : null;
       const resolved = await resolveKey(key, chosen, options.baseUrlOverride);
-      if (!resolved.ok) {
-        send(res, 400, start({ keyNotice: keyCheckNotice(resolved.error) }));
-        return false;
-      }
+      if (!resolved.ok) return send(res, 400, start({ keyNotice: keyCheckNotice(resolved.error) }));
       config = liveConfig(resolved.value.provider, key, resolved.value.model, options.baseUrlOverride);
     } else if (!envConfig.ok) {
-      send(
+      return send(
         res,
         400,
         start({ pageNotice: { title: "La configuración de .env tiene un error", detail: envConfig.error } }),
       );
-      return false;
     }
-    session = null;
-    runFailed = false;
-    running = {
+
+    const entry: RunEntry = {
+      id: newRunId(),
       label: modelLabel(config),
+      mock: !isLive(config),
       startedAt: Date.now(),
+      status: "running",
+      session: null,
+      token: randomBytes(16).toString("hex"),
+      deciding: false,
+      docs: null,
+      duplicates: [],
     };
-    void startRun(config, paths)
+    remember(entry);
+    const progress: ExtractProgress = {
+      extracting(docIds, duplicates) {
+        entry.docs = docIds.map((docId) => ({ docId, state: "reading" }));
+        entry.duplicates = duplicates.map((d) => ({ duplicate: d.duplicate, of: d.of }));
+      },
+      answered(docId, ok) {
+        const doc = entry.docs?.find((d) => d.docId === docId);
+        if (doc) Object.assign(doc, { state: ok ? "answered" : "failed", ms: Date.now() - entry.startedAt });
+      },
+    };
+    void startRun(config, paths, { id: entry.id, progress })
       .then(async (s) => {
         await saveOutputs(s, paths.outDir);
-        approvalToken = randomBytes(16).toString("hex");
-        session = s;
+        entry.session = s;
+        entry.status = "ready";
       })
       .catch((err: unknown) => {
-        runFailed = true;
+        entry.status = "failed";
         console.error(err instanceof Error ? err.stack : "unknown error");
-      })
-      .finally(() => {
-        running = null;
-        busy = false;
       });
-    redirect(res, "/corrida");
-    return true;
+    redirect(res, `/corrida/${entry.id}`);
   }
 
-  async function approveFromForm(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    // Nothing to approve: no run, already decided, or a run where no quote could be read.
-    if (session?.state.approval?.status !== "pending" || session.state.quotes.length === 0) {
-      return redirect(res, "/corrida");
+  async function approveFromForm(req: IncomingMessage, res: ServerResponse, r: RunEntry): Promise<void> {
+    const s = r.session;
+    // Nothing to approve: still running, already decided, or a run where no quote could be read.
+    if (!s) return redirect(res, `/corrida/${r.id}`);
+    if (s.state.approval?.status !== "pending" || s.state.quotes.length === 0) {
+      return redirect(res, `/corrida/${r.id}`);
     }
     const form = ApprovalForm.safeParse(await readForm(req));
-    if (!form.success) {
-      return send(
-        res,
-        400,
-        runScreen(session, "Escriba su nombre (hasta 60 caracteres) y vuelva a elegir Aprobar o Rechazar."),
-      );
-    }
-    if (!sameSecret(form.data.approval_token, approvalToken)) {
+    if (!form.success || !sameSecret(form.data.approval_token, r.token)) {
       return send(
         res,
         403,
         renderErrorPage(
           "Aprobación rechazada",
-          "El formulario venció o no salió de esta pantalla. Vuelva a la corrida y apruebe desde ahí.",
+          "El formulario no salió de la pantalla de esta corrida. Vuelva a la corrida y apruebe desde ahí.",
         ),
       );
     }
-    await session.resume({ action: form.data.action, actor: form.data.actor });
-    await saveOutputs(session, paths.outDir);
-    return redirect(res, "/corrida");
+    const actor = ActorName.safeParse(form.data.actor);
+    if (!actor.success) return send(res, 400, runScreen(r, s, actor.error.issues[0]?.message));
+    if (r.deciding) return redirect(res, `/corrida/${r.id}`);
+    r.deciding = true;
+    try {
+      await s.resume({ action: form.data.action, actor: actor.data });
+      await saveOutputs(s, paths.outDir);
+    } finally {
+      r.deciding = false;
+    }
+    redirect(res, `/corrida/${r.id}`);
+  }
+
+  function remember(entry: RunEntry): void {
+    runs.set(entry.id, entry);
+    for (const old of runs.values()) {
+      if (runs.size <= MAX_KEPT_RUNS) break;
+      if (old.status !== "running") runs.delete(old.id);
+    }
+  }
+
+  function storedReport(id: string): string | null {
+    const file = join(paths.outDir, "runs.sqlite");
+    if (!existsSync(file)) return null;
+    const db = openDb(file);
+    try {
+      return readReport(db, id);
+    } finally {
+      db.close();
+    }
   }
 
   return createServer((req, res) => {
@@ -243,6 +321,22 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
       }
     });
   });
+}
+
+const reportMeta = (s: RunSession) => ({
+  generatedAt: new Date().toLocaleString("es-VE"),
+  requirement: REQUIREMENT,
+  cost: sessionCost(s),
+});
+
+function statusText(r: RunEntry): string {
+  if (r.status === "running") return "En curso";
+  if (r.status === "failed" || !r.session) return "Se interrumpió";
+  const s = r.session.state;
+  if (s.quotes.length === 0) return "Sin cotizaciones leídas";
+  if (s.approval?.status === "approved") return "Aprobada";
+  if (s.approval?.status === "rejected") return "Rechazada";
+  return "Esperando aprobación";
 }
 
 function send(res: ServerResponse, status: number, html: string): void {
