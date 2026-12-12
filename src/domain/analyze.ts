@@ -73,7 +73,9 @@ export function analyze(quotes: Quote[], duplicates: Duplicate[], req: PowerRequ
           evidence: f.status === "stated_missing" ? [f.source] : [],
         });
       }
-      const notMentioned = missing.filter((x) => x.how === "not_mentioned").map((x) => FIELD_LABELS[x.field].toLowerCase());
+      const notMentioned = missing
+        .filter((x) => x.how === "not_mentioned")
+        .map((x) => FIELD_LABELS[x.field].toLowerCase());
       if (notMentioned.length > 0) {
         decisions.push({
           stage: "Faltantes",
