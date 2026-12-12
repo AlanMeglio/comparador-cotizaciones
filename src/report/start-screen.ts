@@ -33,10 +33,10 @@ export function renderStartScreen(d: StartDefaults): string {
         <label style="${label}">API key
           <input type="password" name="apiKey" autocomplete="off" spellcheck="false" placeholder="sk-…" style="${input}">
         </label>
-        <label style="${label}">Modelo
-          <input name="model" placeholder="El modelo que corresponde a su clave" style="${input}">
+        <label style="${label}">Modelo <span class="muted" style="font-weight:400">Opcional.</span>
+          <input name="model" placeholder="Por defecto: gpt-5.4-mini (OpenAI) o claude-haiku-5-5 (Anthropic)" style="${input}">
         </label>
-        <label style="${label}">URL base <span class="muted" style="font-weight:400">Opcional: Azure OpenAI, OpenRouter, Ollama u otra API compatible con OpenAI.</span>
+        <label style="${label}">URL base <span class="muted" style="font-weight:400">Opcional: Azure OpenAI, OpenRouter, Ollama u otra API compatible con OpenAI. En ese caso indique el modelo.</span>
           <input name="baseUrl" placeholder="http://localhost:11434/v1" style="${input}">
         </label>
       </div>

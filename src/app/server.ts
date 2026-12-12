@@ -55,14 +55,13 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv): Server {
       if (!form.success) return send(res, 400, renderStartScreen(defaults("Revise los datos del formulario.")));
       const key = form.data.apiKey.trim();
       const model = form.data.model.trim();
-      if (key && !model)
-        return send(res, 400, renderStartScreen(defaults("Indique el modelo que corresponde a su clave.")));
-      // A typed key wins and picks its provider; with no key, whatever .env says (mock when nothing is set).
+      // A typed key wins and picks its provider (and its default model when none is typed);
+      // with no key, whatever .env says (mock when nothing is set).
       const overrides = key
         ? {
             LLM_PROVIDER: providerForKey(key),
             LLM_API_KEY: key,
-            LLM_MODEL: model,
+            LLM_MODEL: model || undefined,
             LLM_BASE_URL: form.data.baseUrl || undefined,
           }
         : {};

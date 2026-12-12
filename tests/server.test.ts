@@ -70,10 +70,10 @@ describe("servidor web local", () => {
     expect(html).toContain("anthropic · test-model");
   });
 
-  it("una clave sin modelo vuelve a la pantalla inicial con el error", async () => {
-    const res = await post("/corrida", { apiKey: "sk-test" });
+  it("con una URL base propia y sin modelo, vuelve a la pantalla inicial con el error", async () => {
+    const res = await post("/corrida", { apiKey: "sk-test", baseUrl: fake.baseUrl });
     expect(res.status).toBe(400);
-    expect(await res.text()).toContain("Indique el modelo que corresponde a su clave.");
+    expect(await res.text()).toContain("Con una URL base propia, indique también el modelo.");
     expect(fake.calls).toHaveLength(0);
   });
 });

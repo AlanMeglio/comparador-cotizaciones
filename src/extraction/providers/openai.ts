@@ -28,8 +28,8 @@ export class OpenAIExtractor implements Extractor {
       { authorization: `Bearer ${this.apiKey}` },
       {
         model: this.model,
-        temperature: 0,
-        max_tokens: MAX_OUTPUT_TOKENS,
+        // Reasoning models (gpt-5.x) reject max_tokens and a non-default temperature.
+        max_completion_tokens: MAX_OUTPUT_TOKENS,
         response_format: {
           type: "json_schema",
           json_schema: { name: "quote_extraction", schema: extractionJsonSchema() },

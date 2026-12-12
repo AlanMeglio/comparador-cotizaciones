@@ -28,7 +28,6 @@ export class AnthropicExtractor implements Extractor {
       {
         model: this.model,
         max_tokens: MAX_OUTPUT_TOKENS,
-        temperature: 0,
         system: SYSTEM_PROMPT,
         tools: [{ name: TOOL, description: "Record the located fields.", input_schema: extractionJsonSchema() }],
         tool_choice: { type: "tool", name: TOOL },
