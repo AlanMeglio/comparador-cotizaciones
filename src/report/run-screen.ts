@@ -1,9 +1,9 @@
 // Main screen (index.html): the workflow stages and where it is stopped.
 
-import type { ExtractionError } from "../domain/types.js";
 import type { RunState } from "../graph/graph.js";
 import type { TraceStep } from "../infra/trace.js";
 import { esc, page } from "./html.js";
+import { extractionErrorText } from "./messages.js";
 
 export type ScreenMeta = {
   runId: string;
@@ -12,18 +12,6 @@ export type ScreenMeta = {
   /** Served by the local server: approval happens on this screen instead of the terminal. */
   interactive?: boolean;
 };
-
-const ERROR_TEXT: Record<ExtractionError["kind"], string> = {
-  llm_http: "la API respondió con error",
-  llm_timeout: "la API no respondió a tiempo",
-  schema_invalid: "la respuesta no cumple el schema",
-  quote_not_in_source: "una cita no está en la línea indicada",
-  unparseable_value: "un valor no se pudo leer",
-};
-
-function errorText(e: ExtractionError): string {
-  return e.kind === "llm_http" ? `${ERROR_TEXT[e.kind]} (HTTP ${e.status})` : ERROR_TEXT[e.kind];
-}
 
 type Stage = { name: string; detail: string; waiting?: boolean };
 
@@ -35,7 +23,8 @@ function stages(s: RunState, trace: TraceStep[]): Stage[] {
   const extracted = s.docs.length - s.duplicates.length;
   const fx = s.analysis.items.filter((i) => i.price?.fx).map((i) => `${i.quote.docId} a USD`);
   const notComparable = s.analysis.items.filter((i) => i.power.kind === "not_comparable").map((i) => i.quote.docId);
-  const pending = s.approval?.status === "pending";
+  const nothingToApprove = s.quotes.length === 0;
+  const pending = s.approval?.status === "pending" && !nothingToApprove;
   return [
     { name: "Ingesta", detail: `${s.docs.length} documentos leídos${ms("ingest")}` },
     {
@@ -57,7 +46,13 @@ function stages(s: RunState, trace: TraceStep[]): Stage[] {
     { name: "Borradores", detail: `${s.inquiries.length} consultas, ninguna enviada` },
     {
       name: "Aprobación humana",
-      detail: pending ? "En espera" : s.approval?.status === "approved" ? "Aprobado" : "Rechazado",
+      detail: nothingToApprove
+        ? "Nada para aprobar"
+        : pending
+          ? "En espera"
+          : s.approval?.status === "approved"
+            ? "Aprobado"
+            : "Rechazado",
       waiting: pending,
     },
   ];
@@ -66,8 +61,9 @@ function stages(s: RunState, trace: TraceStep[]): Stage[] {
 export function renderRunScreen(s: RunState, meta: ScreenMeta): string {
   const pending = s.approval?.status === "pending";
   const actor = s.approval && s.approval.status !== "pending" ? s.approval.actor : "";
-  // Not-comparable offers first: they are the reason the flow asks.
   const inquiries = s.inquiries;
+  // Every quote failed (bad key, no credit...): there is nothing to compare or approve.
+  const failed = s.quotes.length === 0 && s.needsReview.length > 0;
 
   const steps = stages(s, meta.trace)
     .map(
@@ -92,23 +88,44 @@ export function renderRunScreen(s: RunState, meta: ScreenMeta): string {
     )
     .join("");
 
-  const lead = pending
-    ? `<p class="warn" style="margin:0 0 8px;font-size:13px">Detenido en aprobación humana</p>
-  <h1>Revise las consultas a los proveedores antes de seguir</h1>
-  <p style="margin:0 0 28px;font-size:15px;line-height:1.7;color:#2e3736;max-width:640px">El flujo preparó estos borradores y se detuvo. ${meta.interactive ? "Lea los borradores y decida acá." : "Se aprueban o rechazan en la terminal donde corre."} Aprobar no envía nada: los deja listos para que una persona los mande.</p>`
-    : `<p class="okc" style="margin:0 0 8px;font-size:13px">${esc(s.approval?.status === "approved" ? "Aprobado" : "Rechazado")} por ${esc(actor)}</p>
-  <h1>${s.approval?.status === "approved" ? "Consultas aprobadas, listas para enviar a mano" : "Consultas rechazadas"}</h1>
-  <p style="margin:0 0 28px;font-size:15px;line-height:1.7;color:#2e3736;max-width:640px">Este sistema no envía correos. La decisión quedó en el registro con el nombre de quien la tomó.</p>`;
+  const reasons = s.needsReview
+    .map(
+      (r) =>
+        `<p class="small" style="margin:0 0 4px">${esc(r.docId)}: ${esc(r.errors.map(extractionErrorText).join("; "))}</p>`,
+    )
+    .join("");
 
-  const review = s.needsReview.length
-    ? `<div style="border-left:3px solid #9a4300;padding:4px 0 4px 18px;margin:0 0 28px">
-  <p class="warn" style="margin:0 0 6px;font-size:14px">${s.needsReview.length} cotización(es) fuera de la comparación, a revisión humana</p>
-  ${s.needsReview.map((r) => `<p class="small" style="margin:0 0 4px">${esc(r.docId)}: ${esc(r.errors.map(errorText).join("; "))}</p>`).join("")}
+  const retry = meta.interactive
+    ? `<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:16px">
+  <form method="post" action="/corrida" style="margin:0"><button class="btn" style="border:0;cursor:pointer;font-family:inherit">Correr sin clave</button></form>
+  <a href="/" style="font-weight:600;font-size:14px">Probar con otra clave</a>
 </div>`
     : "";
 
+  const lead = failed
+    ? `<p class="warn" style="margin:0 0 8px;font-size:13px">La corrida no pudo leer las cotizaciones</p>
+  <h1>El modelo no respondió como se esperaba</h1>
+  <p style="margin:0 0 20px;font-size:15px;line-height:1.7;color:#2e3736;max-width:640px">Ninguna cotización se pudo extraer, así que no hay nada para comparar ni aprobar. Este es el motivo de cada una:</p>
+  ${reasons}
+  ${retry}`
+    : pending
+      ? `<p class="warn" style="margin:0 0 8px;font-size:13px">Detenido en aprobación humana</p>
+  <h1>Revise las consultas a los proveedores antes de seguir</h1>
+  <p style="margin:0 0 28px;font-size:15px;line-height:1.7;color:#2e3736;max-width:640px">El flujo preparó estos borradores y se detuvo. ${meta.interactive ? "Lea los borradores y decida acá." : "Se aprueban o rechazan en la terminal donde corre."} Aprobar no envía nada: los deja listos para que una persona los mande.</p>`
+      : `<p class="okc" style="margin:0 0 8px;font-size:13px">${esc(s.approval?.status === "approved" ? "Aprobado" : "Rechazado")} por ${esc(actor)}</p>
+  <h1>${s.approval?.status === "approved" ? "Consultas aprobadas, listas para enviar a mano" : "Consultas rechazadas"}</h1>
+  <p style="margin:0 0 28px;font-size:15px;line-height:1.7;color:#2e3736;max-width:640px">Este sistema no envía correos. La decisión quedó en el registro con el nombre de quien la tomó.</p>`;
+
+  const review =
+    s.needsReview.length && !failed
+      ? `<div style="border-left:3px solid #9a4300;padding:4px 0 4px 18px;margin:0 0 28px">
+  <p class="warn" style="margin:0 0 6px;font-size:14px">${s.needsReview.length === 1 ? "1 cotización quedó" : `${s.needsReview.length} cotizaciones quedaron`} fuera de la comparación y pasa${s.needsReview.length === 1 ? "" : "n"} a revisión humana</p>
+  ${reasons}
+</div>`
+      : "";
+
   const approvalForm =
-    meta.interactive && pending
+    meta.interactive && pending && !failed
       ? `<form method="post" action="/aprobacion" style="margin:0 0 32px;padding-bottom:28px;border-bottom:1px solid #d5d8d5;display:flex;flex-wrap:wrap;gap:12px;align-items:end">
   <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">Su nombre
     <input name="actor" required maxlength="60" autocomplete="name" style="font:15px Montserrat,Arial,sans-serif;padding:11px 12px;border:1px solid #4c5252;border-radius:3px;min-width:220px;background:#fff">
@@ -131,8 +148,8 @@ export function renderRunScreen(s: RunState, meta: ScreenMeta): string {
     ${lead}
     ${review}
     ${approvalForm}
-    ${cards}
-    <a href="${meta.interactive ? "/informe.html" : "informe.html"}" style="font-weight:600;font-size:14px">Ver el informe completo</a>
+    ${failed ? "" : cards}
+    ${failed ? "" : `<a href="${meta.interactive ? "/informe.html" : "informe.html"}" style="font-weight:600;font-size:14px">Ver el informe completo</a>`}
   </main>
 </div>`;
   return page("Procura · flujo de comparación", body);

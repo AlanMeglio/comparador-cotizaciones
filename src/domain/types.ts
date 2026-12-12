@@ -64,7 +64,7 @@ export type Decision = {
 };
 
 export type ExtractionError =
-  | { kind: "llm_http"; status: number; message: string }
+  | { kind: "llm_http"; status: number }
   | { kind: "llm_timeout" }
   | { kind: "schema_invalid"; issues: string[] }
   | { kind: "quote_not_in_source"; field: QuoteField; line: number; quote: string }

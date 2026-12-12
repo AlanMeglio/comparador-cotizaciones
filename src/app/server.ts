@@ -1,73 +1,90 @@
-// Local web server: start screen with the API key, run screen with approval, and the report.
+// Local web server: start screen (optional API key), run screen with approval, and the report.
 // Listens on 127.0.0.1 only. The key lives in memory for the current run and is never written or logged.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
 import { REQUIREMENT } from "../case.js";
-import { loadConfig, providerForKey } from "../infra/env.js";
+import { resolveKey } from "../extraction/providers/check.js";
+import { PROVIDERS, type ProviderId } from "../extraction/providers/registry.js";
+import { isLive, liveConfig, loadConfig } from "../infra/env.js";
+import { renderErrorPage } from "../report/error-page.js";
+import { keyCheckNotice, type Notice } from "../report/messages.js";
 import { renderReportHtml } from "../report/report.js";
 import { renderRunScreen } from "../report/run-screen.js";
-import { renderStartScreen, type StartDefaults } from "../report/start-screen.js";
+import { renderStartScreen } from "../report/start-screen.js";
 import { type AppPaths, modeLine, type RunSession, saveOutputs, startRun } from "./run.js";
 
 const MAX_BODY_BYTES = 10_000;
 
 const RunForm = z.object({
   apiKey: z.string().max(500).default(""),
-  model: z.string().max(200).default(""),
-  baseUrl: z.union([z.literal(""), z.url()]).default(""),
+  /** Empty: recognize the provider from the key. */
+  provider: z.union([z.literal(""), z.enum(Object.keys(PROVIDERS) as [ProviderId, ...ProviderId[]])]).default(""),
 });
+
+class BodyTooLarge extends Error {}
 
 const ApprovalForm = z.object({
   action: z.enum(["approve", "reject"]),
   actor: z.string().trim().min(1).max(60),
 });
 
-export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv): Server {
+export type AppOptions = {
+  /** Tests only: send every provider call to this URL (a local fake API). */
+  baseUrlOverride?: string;
+};
+
+export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppOptions = {}): Server {
   let session: RunSession | null = null;
 
-  const defaults = (error?: string): StartDefaults => {
-    const fromEnv = loadConfig(env);
-    const envModel =
-      fromEnv.ok && fromEnv.value.provider !== "mock" ? `${fromEnv.value.provider} · ${fromEnv.value.model}` : null;
-    return { envModel, error };
-  };
+  const envConfig = loadConfig(env);
+  const envModel =
+    envConfig.ok && isLive(envConfig.value) ? `${envConfig.value.provider.label} · ${envConfig.value.model}` : null;
+
+  const start = (notice?: Notice) => renderStartScreen({ envModel, notice, hasRun: session !== null });
 
   const runScreen = (s: RunSession) =>
     renderRunScreen(s.state, { runId: s.id, modeLine: modeLine(s), trace: s.trace.steps, interactive: true });
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // DNS rebinding: only answer requests addressed to this machine by name or loopback IP.
+    if (!isLocalHost(req.headers.host))
+      return send(res, 421, renderErrorPage("Pedido rechazado", "Este servidor solo atiende en localhost."));
+    // CSRF: a form on another site must not be able to start a run or approve drafts.
+    if (req.method === "POST" && !isSameOrigin(req)) {
+      return send(res, 403, renderErrorPage("Pedido rechazado", "El formulario no salió de esta aplicación."));
+    }
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const route = `${req.method} ${url.pathname}`;
 
-    if (route === "GET /") return send(res, 200, renderStartScreen({ ...defaults(), hasRun: session !== null }));
+    if (route === "GET /") return send(res, 200, start());
     if (route === "GET /corrida") return session ? send(res, 200, runScreen(session)) : redirect(res, "/");
     if (route === "GET /informe.html") {
       if (!session) return redirect(res, "/");
-      const html = renderReportHtml(session.state, {
-        generatedAt: new Date().toLocaleString("es-VE"),
-        requirement: REQUIREMENT,
-      });
-      return send(res, 200, html);
+      const meta = { generatedAt: new Date().toLocaleString("es-VE"), requirement: REQUIREMENT };
+      return send(res, 200, renderReportHtml(session.state, meta));
     }
 
     if (route === "POST /corrida") {
       const form = RunForm.safeParse(await readForm(req));
-      if (!form.success) return send(res, 400, renderStartScreen(defaults("Revise los datos del formulario.")));
+      if (!form.success) {
+        return send(
+          res,
+          400,
+          start({ title: "La API key es demasiado larga", detail: "Revise que haya pegado solo la clave." }),
+        );
+      }
       const key = form.data.apiKey.trim();
-      const model = form.data.model.trim();
-      // A typed key wins and picks its provider (and its default model when none is typed);
-      // with no key, whatever .env says (mock when nothing is set).
-      const overrides = key
-        ? {
-            LLM_PROVIDER: providerForKey(key),
-            LLM_API_KEY: key,
-            LLM_MODEL: model || undefined,
-            LLM_BASE_URL: form.data.baseUrl || undefined,
-          }
-        : {};
-      const config = loadConfig({ ...env, ...overrides });
-      if (!config.ok) return send(res, 400, renderStartScreen(defaults(config.error)));
-      session = await startRun(config.value, paths);
+      let config = envConfig.ok ? envConfig.value : ({ provider: "mock" } as const);
+      if (key) {
+        // The key alone decides the provider; it is checked before running so a bad key fails here, clearly.
+        const chosen = form.data.provider ? PROVIDERS[form.data.provider] : null;
+        const resolved = await resolveKey(key, chosen, options.baseUrlOverride);
+        if (!resolved.ok) return send(res, 400, start(keyCheckNotice(resolved.error)));
+        config = liveConfig(resolved.value.provider, key, resolved.value.model, options.baseUrlOverride);
+      } else if (!envConfig.ok) {
+        return send(res, 400, start({ title: "La configuración de .env tiene un error", detail: envConfig.error }));
+      }
+      session = await startRun(config, paths);
       await saveOutputs(session, paths.outDir);
       return redirect(res, "/corrida");
     }
@@ -81,14 +98,31 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv): Server {
       return redirect(res, "/corrida");
     }
 
-    send(res, 404, "No encontrado");
+    send(res, 404, renderErrorPage("Esta página no existe", "Vuelva al inicio para correr el flujo."));
   }
 
   return createServer((req, res) => {
     handle(req, res).catch((e: unknown) => {
-      // Error text from a provider never contains the key; the stack trace stays on the server.
+      // Our errors never carry the key; the stack trace stays in the server terminal.
       console.error(e);
-      if (!res.headersSent) send(res, 500, "Error interno. Revise la terminal del servidor.");
+      if (e instanceof BodyTooLarge) {
+        send(
+          res,
+          413,
+          renderErrorPage("El formulario es demasiado grande", "Vuelva al inicio y pegue solo la API key."),
+        );
+        return;
+      }
+      if (!res.headersSent) {
+        send(
+          res,
+          500,
+          renderErrorPage(
+            "Algo falló en el servidor",
+            "El detalle quedó en la terminal donde corre el sistema. Vuelva al inicio y pruebe de nuevo.",
+          ),
+        );
+      }
     });
   });
 }
@@ -96,8 +130,12 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv): Server {
 function send(res: ServerResponse, status: number, html: string): void {
   res.writeHead(status, {
     "content-type": "text/html; charset=utf-8",
-    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+    "content-security-policy":
+      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "x-frame-options": "DENY",
   });
   res.end(html);
 }
@@ -112,8 +150,27 @@ async function readForm(req: IncomingMessage): Promise<Record<string, string>> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) throw new Error("form too large");
+    if (size > MAX_BODY_BYTES) throw new BodyTooLarge();
     chunks.push(chunk as Buffer);
   }
   return Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString("utf8")));
+}
+
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+function isLocalHost(host: string | undefined): boolean {
+  if (!host) return false;
+  return LOCAL_HOSTNAMES.has(host.replace(/:\d+$/, "").toLowerCase());
+}
+
+/** Browsers send Origin on form posts; it must be this same server. A missing Origin (curl, tests) is allowed. */
+function isSameOrigin(req: IncomingMessage): boolean {
+  if (req.headers["sec-fetch-site"] === "cross-site") return false;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
 }

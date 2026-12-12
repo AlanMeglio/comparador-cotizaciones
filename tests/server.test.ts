@@ -1,5 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import type { Server } from "node:http";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ const root = join(import.meta.dirname, "..");
 describe("servidor web local", () => {
   let server: Server;
   let base: string;
+  let port: number;
   let outDir: string;
   let fake: FakeLlm;
 
@@ -21,9 +22,11 @@ describe("servidor web local", () => {
     server = createApp(
       { quotesDir: join(root, "data", "quotes"), fixturesDir: join(root, "fixtures", "extractions"), outDir },
       {},
+      { baseUrlOverride: fake.baseUrl },
     );
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    port = (server.address() as AddressInfo).port;
+    base = `http://127.0.0.1:${port}`;
   });
 
   afterEach(async () => {
@@ -32,48 +35,152 @@ describe("servidor web local", () => {
     await rm(outDir, { recursive: true, force: true });
   });
 
-  const post = (path: string, form: Record<string, string>) =>
-    fetch(`${base}${path}`, { method: "POST", body: new URLSearchParams(form), redirect: "follow" });
+  const post = (path: string, form: Record<string, string>, headers: Record<string, string> = {}) =>
+    fetch(`${base}${path}`, { method: "POST", body: new URLSearchParams(form), headers, redirect: "follow" });
 
-  it("la pantalla inicial corre sin clave y la API key es opcional", async () => {
-    const html = await (await fetch(base)).text();
-    expect(html).toContain("Correr el flujo");
-    expect(html).toContain("Sin API key corre en modo de prueba");
-    expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>Usar un modelo real con su API key/);
-    expect(html).not.toMatch(/name="apiKey"[^>]*required/);
+  /** Raw request, to set headers fetch does not allow (Host). */
+  const raw = (headers: Record<string, string>) =>
+    new Promise<number>((resolve, reject) => {
+      request({ host: "127.0.0.1", port, path: "/", headers }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      })
+        .on("error", reject)
+        .end();
+    });
+
+  describe("pantallas", () => {
+    it("la pantalla inicial corre sin clave y solo pide la API key como opción", async () => {
+      const html = await (await fetch(base)).text();
+      expect(html).toContain("Correr el flujo");
+      expect(html).toContain("Sin API key corre en modo de prueba");
+      expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>Probar con un modelo real/);
+      expect(html).not.toContain("URL base");
+      expect(html).not.toContain('name="model"');
+    });
+
+    it("sin clave: corre en modo de prueba, se detiene y se aprueba desde la pantalla sin enviar nada", async () => {
+      const paused = await (await post("/corrida", {})).text();
+      expect(paused).toContain("Detenido en aprobación humana");
+      expect(paused).toContain("Modo de prueba: sin llamadas a la API");
+      const done = await (await post("/aprobacion", { action: "approve", actor: "Revisora" })).text();
+      expect(done).toContain("Aprobado por Revisora");
+      expect(done).not.toContain('action="/aprobacion"');
+      const report = await (await fetch(`${base}/informe.html`)).text();
+      expect(report).toContain("APROBADO · NO ENVIADO");
+      expect(fake.calls).toHaveLength(0);
+    });
+
+    it("una ruta que no existe muestra una página de error con salida al inicio", async () => {
+      const res = await fetch(`${base}/nada`);
+      expect(res.status).toBe(404);
+      const html = await res.text();
+      expect(html).toContain("Esta página no existe");
+      expect(html).toContain('href="/"');
+    });
   });
 
-  it("sin clave: corre en modo mock, se detiene y se aprueba desde la pantalla sin enviar nada", async () => {
-    const paused = await (await post("/corrida", {})).text();
-    expect(paused).toContain("Detenido en aprobación humana");
-    expect(paused).toContain("Modo mock: sin llamadas a la API");
-    const done = await (await post("/aprobacion", { action: "approve", actor: "Revisora" })).text();
-    expect(done).toContain("Aprobado por Revisora");
-    expect(done).not.toContain('action="/aprobacion"');
-    const report = await (await fetch(`${base}/informe.html`)).text();
-    expect(report).toContain("APROBADO · NO ENVIADO");
+  describe("con API key", () => {
+    it("reconoce OpenAI por la clave, la comprueba, corre con el modelo por defecto y nunca la devuelve ni la guarda", async () => {
+      const secret = "sk-proj-SECRET-123";
+      const html = await (await post("/corrida", { apiKey: secret })).text();
+      expect(fake.calls[0]).toMatchObject({ method: "GET", path: "/models" });
+      expect(fake.calls[1]?.path).toBe("/chat/completions");
+      expect(fake.calls[1]?.headers.authorization).toBe(`Bearer ${secret}`);
+      expect(html).toContain("OpenAI · gpt-5.4-mini");
+      expect(html).not.toContain(secret);
+      for (const file of ["informe.html", "informe.md", "trace.json", "runs.sqlite"]) {
+        expect((await readFile(join(outDir, file))).toString("latin1")).not.toContain(secret);
+      }
+    });
+
+    it("una clave sk-ant- va a Anthropic con su modelo por defecto", async () => {
+      const html = await (await post("/corrida", { apiKey: "sk-ant-test" })).text();
+      expect(fake.calls[0]?.headers["x-api-key"]).toBe("sk-ant-test");
+      expect(fake.calls[1]?.path).toBe("/messages");
+      expect(html).toContain("Anthropic · claude-haiku-5-5");
+    });
+
+    it("una clave sin prefijo propio no se envía a ningún proveedor: pide elegirlo", async () => {
+      const res = await post("/corrida", { apiKey: "0123456789abcdef" });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain("Elija de qué proveedor es la clave");
+      expect(fake.calls).toHaveLength(0);
+    });
+
+    it("con el proveedor elegido en la lista, la clave va solo a ese proveedor", async () => {
+      const html = await (await post("/corrida", { apiKey: "0123456789abcdef", provider: "deepseek" })).text();
+      expect(html).toContain("DeepSeek · deepseek-flash");
+      expect(fake.calls[1]?.body).toMatchObject({ model: "deepseek-flash", response_format: { type: "json_object" } });
+    });
+
+    it("una clave rechazada muestra un aviso claro y no arranca la corrida", async () => {
+      fake.validKey = "otra";
+      const res = await post("/corrida", { apiKey: "sk-proj-mala" });
+      expect(res.status).toBe(400);
+      const html = await res.text();
+      expect(html).toContain("OpenAI rechazó la API key");
+      expect(html).toContain("puede correr el flujo sin clave");
+      expect(html).not.toContain("sk-proj-mala");
+      expect(fake.calls).toHaveLength(1);
+      expect((await fetch(`${base}/corrida`, { redirect: "manual" })).status).toBe(303);
+    });
+
+    it("sin saldo o con límite muestra su propio aviso", async () => {
+      fake.failWith = [429];
+      expect(await (await post("/corrida", { apiKey: "gsk_x" })).text()).toContain(
+        "Groq no puede atender el pedido ahora",
+      );
+    });
+
+    it("si la cuenta no tiene el modelo por defecto, lo dice", async () => {
+      fake.models = ["otro-modelo"];
+      expect(await (await post("/corrida", { apiKey: "xai-x" })).text()).toContain(
+        "La clave no tiene acceso al modelo grok-4.20-0309-non-reasoning",
+      );
+    });
+
+    it("si todas las extracciones fallan, explica por qué y ofrece correr sin clave", async () => {
+      fake.failWith = [0, 401, 401, 401]; // key check passes, then every extraction is rejected
+      const html = await (await post("/corrida", { apiKey: "AIza-test" })).text();
+      expect(html).toContain("El modelo no respondió como se esperaba");
+      expect(html).toContain("el proveedor rechazó la API key");
+      expect(html).toContain("Correr sin clave");
+      expect(html).not.toContain('action="/aprobacion"');
+    });
   });
 
-  it("con clave: la usa contra una API compatible con OpenAI y nunca la devuelve en la respuesta", async () => {
-    const secret = "sk-test-SECRET-123";
-    const html = await (await post("/corrida", { apiKey: secret, model: "test-model", baseUrl: fake.baseUrl })).text();
-    expect(fake.calls[0]?.headers.authorization).toBe(`Bearer ${secret}`);
-    expect(html).toContain("openai · test-model");
-    expect(html).not.toContain(secret);
-  });
+  describe("seguridad", () => {
+    it("rechaza pedidos con un Host que no es local (DNS rebinding)", async () => {
+      expect(await raw({ host: "evil.example" })).toBe(421);
+      expect(await raw({ host: `localhost:${port}` })).toBe(200);
+    });
 
-  it("una clave sk-ant- va a la API de Anthropic sin elegir proveedor", async () => {
-    const html = await (
-      await post("/corrida", { apiKey: "sk-ant-test", model: "test-model", baseUrl: fake.baseUrl })
-    ).text();
-    expect(fake.calls[0]?.path).toBe("/messages");
-    expect(html).toContain("anthropic · test-model");
-  });
+    it("rechaza formularios enviados desde otro sitio (CSRF) sin arrancar nada", async () => {
+      expect((await post("/corrida", {}, { origin: "http://evil.example" })).status).toBe(403);
+      expect(
+        (await post("/aprobacion", { action: "approve", actor: "x" }, { "sec-fetch-site": "cross-site" })).status,
+      ).toBe(403);
+      expect((await fetch(`${base}/corrida`, { redirect: "manual" })).status).toBe(303);
+    });
 
-  it("con una URL base propia y sin modelo, vuelve a la pantalla inicial con el error", async () => {
-    const res = await post("/corrida", { apiKey: "sk-test", baseUrl: fake.baseUrl });
-    expect(res.status).toBe(400);
-    expect(await res.text()).toContain("Con una URL base propia, indique también el modelo.");
-    expect(fake.calls).toHaveLength(0);
+    it("manda cabeceras de seguridad: sin scripts, sin iframes, sin referrer", async () => {
+      const res = await fetch(base);
+      expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
+      expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    });
+
+    it("un formulario demasiado grande se corta con 413", async () => {
+      expect((await post("/corrida", { apiKey: "x".repeat(20_000) })).status).toBe(413);
+    });
+
+    it("el nombre de quien aprueba se escapa: no se puede inyectar HTML", async () => {
+      await post("/corrida", {});
+      const html = await (await post("/aprobacion", { action: "approve", actor: "<script>x</script>" })).text();
+      expect(html).not.toContain("<script>x</script>");
+      expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
+    });
   });
 });
