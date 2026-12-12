@@ -10,33 +10,29 @@ Requiere Node 22.13 o superior.
 
 ```bash
 npm install
-npm run demo        # corre el flujo y pregunta en la terminal si aprueba los borradores
-npm test            # 13 tests
+npm start           # abre http://localhost:3000 en el navegador
+npm test            # 21 tests
 ```
 
-Las salidas quedan en `out/`:
+En la pantalla inicial se elige el proveedor:
 
-| Archivo | Qué es |
+- **Sin clave (modo mock)**: respuestas grabadas, sin llamadas a ninguna API y con costo USD 0. Es lo que hay que usar para verlo funcionar en un minuto.
+- **OpenAI o compatible**: OpenAI, Azure OpenAI, OpenRouter, Ollama o cualquier API compatible con Chat Completions. Se pega la API key, el modelo y, si hace falta, la URL base.
+- **Anthropic**: la API Messages.
+
+La clave se usa solo en ese proceso local: no se guarda en disco, no se registra y no vuelve a mostrarse. El servidor escucha solo en `127.0.0.1`. También se puede dejar en `.env` (ver `.env.example`), que está en `.gitignore`.
+
+El flujo corre, se detiene en la aprobación y desde la misma pantalla se aprueban o rechazan los borradores. Las dos llamadas a los modelos van por HTTP directo, sin SDK.
+
+| Ruta | Qué es |
 |---|---|
-| `index.html` | Pantalla del flujo: las etapas y dónde está detenido |
-| `informe.html` / `informe.md` | Informe: comparación, registro de decisiones y borradores |
-| `trace.json` | Latencia, tokens y costo por etapa |
-| `runs.sqlite` | Corridas, decisiones y borradores |
+| `/` | Pantalla inicial: proveedor, clave y modelo |
+| `/corrida` | Etapas del flujo, aprobación y borradores |
+| `/informe.html` | Informe: comparación, registro de decisiones y borradores |
 
-`npm run demo -- --approve --actor=nombre` aprueba sin preguntar. Sin terminal interactiva y sin ese flag, la corrida queda pendiente.
+Cada corrida deja en `out/` el informe (`informe.html` y `informe.md`), `trace.json` con latencia, tokens y costo por etapa, y `runs.sqlite`.
 
-### Con un modelo real
-
-Sin configuración corre en **modo mock**: no llama a ninguna API y cuesta USD 0. Para usar un modelo propio, copie `.env.example` a `.env` y complete:
-
-```bash
-LLM_PROVIDER=openai          # o anthropic
-LLM_API_KEY=...
-LLM_MODEL=...
-LLM_BASE_URL=...             # opcional: Azure OpenAI, OpenRouter, Ollama u otro endpoint compatible
-```
-
-`openai` sirve para cualquier API compatible con Chat Completions. `anthropic` usa la API Messages. Las dos llamadas van por HTTP directo, sin SDK.
+Sin navegador: `npm run cli` corre el mismo flujo y pregunta la aprobación en la terminal (`--approve --actor=nombre` para no preguntar).
 
 ## Cómo funciona
 
@@ -94,9 +90,9 @@ Cada decisión queda en el registro con su origen (**Regla**, **IA** o **Persona
 | LangGraph | El flujo tiene estado y un punto de aprobación humana (`interrupt`). |
 | Zod | Valida la respuesta de la IA. El JSON Schema que se le manda al modelo sale del mismo schema. |
 | `node:sqlite` | Viene incluido en Node, así que no hay que compilar nada nativo. En producción: Postgres. |
-| Vitest y Biome | Tests, lint y formato con poca configuración. |
+| Vitest y Biome | Tests, lint y formato con poca configuración. Los proveedores se prueban contra una API falsa local, sin clave ni red. |
 | **No** LangChain | La llamada al modelo es un `fetch`; una capa más no aporta nada acá. |
-| **No** framework web | El informe es HTML estático: se abre con doble clic. |
+| **No** framework web | Tres pantallas server-rendered con `node:http`. Sin build, sin JavaScript en el navegador. |
 
 ## Estructura
 
@@ -104,7 +100,9 @@ Cada decisión queda en el registro con su origen (**Regla**, **IA** o **Persona
 src/domain/       tipos, Result y reglas puras (power, fx, duplicates, missing, rank, parse) + analyze
 src/extraction/   schema Zod, prompt, verificación de citas, mock y proveedores (openai, anthropic)
 src/graph/        grafo de LangGraph
-src/report/       pantalla, informe y borradores
+src/app/          una corrida (compartida por la web y la CLI) y el servidor local
+src/web.ts        entrada web · src/cli.ts entrada de terminal
+src/report/       pantallas, informe y borradores
 src/infra/        configuración, ingesta, SQLite y trace
 data/quotes/      las 4 cotizaciones ficticias
 fixtures/         respuestas grabadas del modo mock
