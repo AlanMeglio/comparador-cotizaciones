@@ -1,0 +1,7 @@
+COTIZACIÓN N.º PA-2026-118
+Proveedor: Proveedor A (ficticio)
+Equipo: Grupo electrógeno a gas, contenedorizado
+Potencia: 1.200 kW COP
+Precio: USD 185.000
+Plazo de entrega: 21 días
+Garantía: 12 meses

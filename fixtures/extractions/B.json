@@ -1,0 +1,52 @@
+{
+  "supplier": {
+    "status": "found",
+    "line": 2,
+    "quote": "Proveedor: Proveedor B (ficticio)"
+  },
+  "power": {
+    "status": "found",
+    "line": 4,
+    "quote": "Potencia: 1.500 kVA PRP"
+  },
+  "price": {
+    "status": "found",
+    "line": 5,
+    "quote": "Precio: USD 160.000"
+  },
+  "deliveryDays": {
+    "status": "found",
+    "line": 6,
+    "quote": "Plazo de entrega: 14 días"
+  },
+  "warrantyMonths": {
+    "status": "not_mentioned",
+    "line": null,
+    "quote": null
+  },
+  "paymentTerms": {
+    "status": "not_mentioned",
+    "line": null,
+    "quote": null
+  },
+  "validity": {
+    "status": "not_mentioned",
+    "line": null,
+    "quote": null
+  },
+  "freight": {
+    "status": "not_mentioned",
+    "line": null,
+    "quote": null
+  },
+  "taxes": {
+    "status": "not_mentioned",
+    "line": null,
+    "quote": null
+  },
+  "brandModel": {
+    "status": "not_mentioned",
+    "line": null,
+    "quote": null
+  }
+}

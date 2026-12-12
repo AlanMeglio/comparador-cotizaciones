@@ -1,0 +1,6 @@
+COTIZACIÓN N.º PB-0457
+Proveedor: Proveedor B (ficticio)
+Equipo: Grupo electrógeno diésel
+Potencia: 1.500 kVA PRP
+Precio: USD 160.000
+Plazo de entrega: 14 días

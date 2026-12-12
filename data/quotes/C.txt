@@ -1,0 +1,7 @@
+COTIZACIÓN N.º PC-77/2026
+Proveedor: Proveedor C (ficticio)
+Equipo: Grupo electrógeno a gas
+Potencia: 1.250 kW COP
+Precio: EUR 170.000
+Plazo de entrega: 35 días
+Garantía: no indicada
