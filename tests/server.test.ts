@@ -244,6 +244,25 @@ describe("servidor web local", () => {
       expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
     });
 
+    it("un nombre vacío o de más de 60 caracteres no aprueba y explica por qué", async () => {
+      await post("/corrida", {});
+      for (const actor of ["   ", "x".repeat(61)]) {
+        const res = await approve({ action: "approve", actor });
+        expect(res.status).toBe(400);
+        const html = await res.text();
+        expect(html).toContain("Escriba su nombre");
+        expect(html).toContain("Detenido en aprobación humana");
+      }
+    });
+
+    it("un formulario de corrida mal armado dice eso, no que la clave es larga", async () => {
+      const html = await (await post("/corrida", { apiKey: "sk-proj-abc", provider: "otro" })).text();
+      expect(html).toContain("No se pudo leer el formulario");
+      expect(html).not.toContain("API key");
+      const long = await (await post("/corrida", { apiKey: "k".repeat(501) })).text();
+      expect(long).toContain("La clave de API es demasiado larga");
+    });
+
     it("aprobar sin el token de la pantalla no tiene efecto", async () => {
       await post("/corrida", {});
       const res = await post("/aprobacion", {

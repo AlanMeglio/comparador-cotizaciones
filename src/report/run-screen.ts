@@ -14,6 +14,8 @@ export type ScreenMeta = {
   interactive?: boolean;
   /** Secret the server expects back with the approval. */
   approvalToken?: string;
+  /** Why the last approval was not accepted (for example, a missing name). */
+  approvalNotice?: string;
 };
 
 /** "2026-12-12T22-52-39-474-04f2" (UTC) → local date and time, for people. */
@@ -140,6 +142,7 @@ export function renderRunScreen(s: RunState, meta: ScreenMeta): string {
       ? `<form method="post" action="/aprobacion" style="margin:0 0 32px;padding-bottom:28px;border-bottom:1px solid #d5d8d5;display:flex;flex-wrap:wrap;gap:12px;align-items:end">
   <!-- approval_token: random value created for this run so only this screen can approve. It is not the API key, which never reaches the browser. -->
   <input type="hidden" name="approval_token" value="${esc(meta.approvalToken ?? "")}">
+  ${meta.approvalNotice ? `<p role="alert" style="flex-basis:100%;margin:0;border-left:3px solid #9a4300;padding:4px 0 4px 14px;font-size:14px;color:#9a4300">${esc(meta.approvalNotice)}</p>` : ""}
   <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">Su nombre
     <input name="actor" required maxlength="60" autocomplete="name" style="font:15px Montserrat,Arial,sans-serif;padding:11px 12px;border:1px solid #4c5252;border-radius:3px;min-width:220px;background:#fff">
   </label>

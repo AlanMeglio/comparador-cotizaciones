@@ -54,13 +54,14 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
   const start = (notices: { keyNotice?: Notice; pageNotice?: Notice } = {}) =>
     renderStartScreen({ envModel, ...notices, hasRun: session !== null });
 
-  const runScreen = (s: RunSession) =>
+  const runScreen = (s: RunSession, approvalNotice?: string) =>
     renderRunScreen(s.state, {
       runId: s.id,
       cost: sessionCost(s),
       trace: s.trace.steps,
       interactive: true,
       approvalToken,
+      approvalNotice,
     });
 
   const busyPage = () =>
@@ -140,7 +141,9 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
         res,
         400,
         start({
-          keyNotice: { title: "La API key es demasiado larga", detail: "Revise que haya pegado solo la clave." },
+          keyNotice: form.error.issues.some((i) => i.path[0] === "apiKey")
+            ? { title: "La clave de API es demasiado larga", detail: "Revise que haya pegado solo la clave." }
+            : { title: "No se pudo leer el formulario", detail: "Recargue la página y vuelva a intentarlo." },
         }),
       );
       return false;
@@ -194,7 +197,13 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
       return redirect(res, "/corrida");
     }
     const form = ApprovalForm.safeParse(await readForm(req));
-    if (!form.success) return send(res, 400, runScreen(session));
+    if (!form.success) {
+      return send(
+        res,
+        400,
+        runScreen(session, "Escriba su nombre (hasta 60 caracteres) y vuelva a elegir Aprobar o Rechazar."),
+      );
+    }
     if (!sameSecret(form.data.approval_token, approvalToken)) {
       return send(
         res,
@@ -216,7 +225,7 @@ export function createApp(paths: AppPaths, env: NodeJS.ProcessEnv, options: AppO
         send(
           res,
           413,
-          renderErrorPage("El formulario es demasiado grande", "Vuelva al inicio y pegue solo la API key."),
+          renderErrorPage("El formulario es demasiado grande", "Vuelva al inicio y pegue solo la clave de API."),
         );
         return;
       }
