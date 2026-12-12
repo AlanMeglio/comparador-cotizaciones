@@ -4,6 +4,18 @@ Compara cotizaciones de un generador de al menos **1.200 kW COP** y prepara las 
 
 Todos los datos son ficticios.
 
+- **Manual de uso**, pantalla por pantalla: [docs/manual.md](docs/manual.md)
+- **Demo en video** (2–3 minutos): [docs/demo.mp4](docs/demo.mp4)
+
+## Decisiones principales
+
+- **La IA solo ubica texto; el código decide.** El modelo dice en qué línea está cada dato y lo cita. El código verifica la cita contra el documento y lee los números. Ninguna regla de comparación usa IA.
+- **No se asumen equivalencias de potencia.** Solo se compara lo que está en kW y COP. B (kVA, PRP) no se descarta: se le pregunta.
+- **Una persona aprueba, y nada se envía.** El flujo se detiene en un `interrupt` de LangGraph. No existe código que mande correos.
+- **Cada corrida tiene su propia dirección, su token de aprobación y su historial.** Dos personas pueden usarlo a la vez sin pisarse, y el informe queda en SQLite.
+- **Se puede probar sin clave.** El modo de prueba usa respuestas grabadas y cuesta USD 0. Con una clave, se elige el proveedor por su formato y se comprueba antes de gastar.
+- **Todo deja rastro.** Cada decisión registra quién la tomó (regla, IA o persona), con qué regla y desde qué línea del documento.
+
 ## Cómo correrlo
 
 Requiere Node 22.13 o superior.
@@ -33,11 +45,11 @@ Mientras corre, una pantalla de progreso se actualiza sola, sin JavaScript, y pa
 
 | Ruta | Qué es |
 |---|---|
-| `/` | Pantalla inicial: correr el flujo, con clave de API opcional |
-| `/corrida` | Etapas del flujo, aprobación y borradores |
-| `/informe.html` | Informe: comparación, registro de decisiones y borradores |
+| `/` | Pantalla inicial: correr el flujo, con clave de API opcional, y las corridas recientes |
+| `/corrida/<id>` | Una corrida: progreso, etapas, aprobación y borradores |
+| `/informe/<id>` | El informe de esa corrida: comparación, registro de decisiones y borradores |
 
-Cada corrida deja en `out/` el informe (`informe.html` e `informe.md`), `trace.json` con latencia, tokens y costo por etapa, y `runs.sqlite`.
+Cada corrida tiene un ID propio (fecha y hora más 12 caracteres al azar) y deja sus archivos en `out/<id>/`: el informe (`informe.html` e `informe.md`) y `trace.json` con latencia, tokens y costo por etapa. El registro de todas las corridas, con decisiones, borradores e informe, queda en `out/runs.sqlite`. Si el servidor se reinicia, el informe de cada corrida se sigue pudiendo abrir.
 
 Sin navegador: `npm run cli` corre el mismo flujo y pregunta la aprobación en la terminal (`--approve --actor=nombre` para no preguntar). Toma el modelo de `.env` (ver `.env.example`).
 
@@ -86,12 +98,13 @@ Cada decisión queda en el registro con su origen (**Regla**, **IA** o **Persona
 - Escucha solo en `127.0.0.1` y rechaza pedidos con otro `Host` (DNS rebinding).
 - Rechaza formularios de otro sitio (CSRF): mira primero `Sec-Fetch-Site` y después `Origin`.
 - Las páginas no tienen JavaScript. La CSP es `default-src 'none'` y prohíbe iframes, y además envía `nosniff` y `Referrer-Policy: same-origin`.
-- Los formularios están limitados a 10 KB y se validan con Zod. El nombre del aprobador va de 1 a 60 caracteres.
-- Atiende una sola corrida o aprobación a la vez: un segundo pedido recibe 409.
+- Los formularios están limitados a 10 KB y se validan con Zod. El nombre del aprobador va de 1 a 60 caracteres y solo admite letras, números, espacios, puntos, apóstrofos y guiones. Si no cumple, el aviso dice exactamente qué falta.
+- Cada corrida es independiente: su dirección, su token y sus archivos. Una aprobación se registra una sola vez aunque lleguen dos pedidos juntos.
+- Hasta 3 corridas a la vez. La cuarta recibe 409 con un aviso: es un tope para que nadie dispare costos sin querer.
 
 **La aprobación**
 - Es un paso del grafo (`interrupt`). No existe una ruta de envío.
-- Aprobar exige el `approval_token` de esa corrida, comparado en tiempo constante. Eso bloquea los formularios de otros sitios. No frena a otro proceso de la misma máquina que lea la pantalla primero: por eso el servidor escucha solo en `127.0.0.1`.
+- Aprobar exige el `approval_token` de esa corrida, comparado en tiempo constante. El token de una corrida no sirve para otra. Eso bloquea los formularios de otros sitios. No frena a otro proceso de la misma máquina que lea la pantalla primero: por eso el servidor escucha solo en `127.0.0.1`.
 - Una corrida sin cotizaciones leídas no se puede aprobar.
 - El campo **Su nombre** no es autenticación: cualquiera puede escribir cualquier nombre. Sirve para que la demo registre quién decidió y cuándo. En producción la aprobación usaría el usuario logueado (Supabase Auth o el SSO de la empresa) con un permiso por rol, y el nombre saldría de la sesión.
 
@@ -111,7 +124,9 @@ Cada decisión queda en el registro con su origen (**Regla**, **IA** o **Persona
 - Si un proveedor rechaza `json_schema`, se reintenta una vez en modo JSON y Zod valida igual.
 - **Una cotización con problemas** (timeout, JSON inválido, schema inválido, cita que no aparece o valor ilegible) va a revisión humana. Las demás siguen. No se adivina.
 - **Ninguna cotización leída** (por ejemplo, la clave se revocó a mitad de camino): la pantalla lo explica, no ofrece aprobar nada y propone correr sin clave.
-- Las rutas inexistentes, los errores internos y los pedidos concurrentes muestran páginas propias (404, 500 y 409) con salida al inicio.
+- Si la clave falla, el navegador queda en `/` con el aviso junto al campo: no se crea ninguna corrida.
+- Las rutas inexistentes, los errores internos y el tope de corridas muestran páginas propias (404, 500 y 409) con salida al inicio.
+- Los tests levantan su propio servidor en un puerto al azar, con una carpeta temporal y una API falsa: nunca tocan una instancia que esté en uso.
 
 ## Costos
 
@@ -153,17 +168,19 @@ La estimación sale de una corrida real con Claude Haiku 5.5, que usó unos 2.60
 src/domain/       tipos, Result y reglas puras (power, fx, duplicates, missing, rank, parse) + analyze
 src/extraction/   schema Zod, prompt, verificación de citas, mock y proveedores (tabla, chequeo de clave, compatible con OpenAI, Anthropic)
 src/graph/        grafo de LangGraph
-src/app/          una corrida (compartida por la web y la CLI) y el servidor local
+src/app/          una corrida (compartida por la web y la CLI), costos y el servidor local
 src/web.ts        entrada web · src/cli.ts entrada de terminal
 src/report/       pantallas, informe y borradores
 src/infra/        configuración, ingesta, SQLite y trace
 data/quotes/      las 4 cotizaciones ficticias
 fixtures/         respuestas grabadas del modo mock
+docs/             manual de uso y demo en video
 ```
 
 ## Con más tiempo
 
 - Postgres con RLS por área y una UI de aprobación con usuarios reales.
+- Guardar el estado de LangGraph en Postgres (checkpointer), para retomar una aprobación pendiente después de reiniciar el servidor. Hoy el informe sobrevive al reinicio, pero una aprobación pendiente no.
 - Lectura de PDF (con OCR si viene escaneado).
 - Evals con un dataset de cotizaciones reales anonimizadas, para medir la extracción por campo.
 - Langfuse para trazas compartidas.
